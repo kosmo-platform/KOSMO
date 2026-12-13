@@ -65,10 +65,10 @@ def sanitize_git_workspace(cwd: Path) -> None:
     hooks.mkdir(parents=True, exist_ok=True)
 
     quiet_env = build_sanitized_git_environment()
-    cfg_file = git_dir / "config"
-    if cfg_file.is_file():
+    config_file = git_dir / "config"
+    if config_file.is_file():
         listed = subprocess.run(
-            ["git", "config", "--file", str(cfg_file), "--no-includes", "--name-only", "--list"],
+            ["git", "config", "--file", str(config_file), "--no-includes", "--name-only", "--list"],
             cwd=str(cwd),
             capture_output=True,
             text=True,
@@ -79,11 +79,11 @@ def sanitize_git_workspace(cwd: Path) -> None:
         if listed.returncode == 0 and listed.stdout:
             for line in listed.stdout.splitlines():
                 key = line.strip()
-                low = key.lower()
+                normalized_key = key.lower()
                 if (
-                    low.startswith(("include.", "includeif.", "filter.", "url.", "credential."))
-                    or low in {"http.proxy", "http.extraheader", "remote.origin.pushurl"}
-                    or (low.startswith("remote.") and low.endswith(".pushurl"))
+                    normalized_key.startswith(("include.", "includeif.", "filter.", "url.", "credential."))
+                    or normalized_key in {"http.proxy", "http.extraheader", "remote.origin.pushurl"}
+                    or (normalized_key.startswith("remote.") and normalized_key.endswith(".pushurl"))
                 ):
                     dynamic_keys.append(key)
 
@@ -103,18 +103,18 @@ def sanitize_git_workspace(cwd: Path) -> None:
         ]
         for key in unset_keys:
             subprocess.run(
-                ["git", "config", "--file", str(cfg_file), "--unset-all", key],
+                ["git", "config", "--file", str(config_file), "--unset-all", key],
                 cwd=str(cwd),
                 capture_output=True,
                 text=True,
                 env=quiet_env,
                 timeout=30,
             )
-    if cfg_file.is_file() or (git_dir / "HEAD").is_file():
+    if config_file.is_file() or (git_dir / "HEAD").is_file():
         for args in (
-            ["config", "--file", str(cfg_file), "--remove-section", "filter"],
-            ["config", "--file", str(cfg_file), "core.fsmonitor", "false"],
-            ["config", "--file", str(cfg_file), "core.hooksPath", str(hooks)],
+            ["config", "--file", str(config_file), "--remove-section", "filter"],
+            ["config", "--file", str(config_file), "core.fsmonitor", "false"],
+            ["config", "--file", str(config_file), "core.hooksPath", str(hooks)],
         ):
             subprocess.run(
                 ["git", *args],

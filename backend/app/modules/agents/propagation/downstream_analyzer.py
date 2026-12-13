@@ -43,7 +43,6 @@ def _usage_tracker(source_doc_key: str) -> TokenUsageLoggerCallback | None:
         agent_role="Analizador de Impacto",
         provider=context["provider"],
         model=context["model"],
-        access_token=context.get("access_token"),
     )
 
 logger = logging.getLogger(__name__)
@@ -87,7 +86,7 @@ def _normalize_proposed_design_json(raw_proposed: Any) -> str | None:
 def _load_propagation_system(source_doc_key: str = "discovery", art_doc_key: str = "") -> str:
     if art_doc_key == "design":
         return _DESIGN_PROPAGATION_SYSTEM_PROMPT
-    dk = source_doc_key.lower()
+    normalized_source_key = source_doc_key.lower()
     path_map = {
         "brief": _DISCOVERY_PROPAGATION_SYSTEM_PATH,
         "discovery": _DISCOVERY_PROPAGATION_SYSTEM_PATH,
@@ -96,7 +95,7 @@ def _load_propagation_system(source_doc_key: str = "discovery", art_doc_key: str
         "overview": _OVERVIEW_PROPAGATION_SYSTEM_PATH,
         "requirements": _REQUIREMENTS_PROPAGATION_SYSTEM_PATH,
     }
-    path = path_map.get(dk, _DISCOVERY_PROPAGATION_SYSTEM_PATH)
+    path = path_map.get(normalized_source_key, _DISCOVERY_PROPAGATION_SYSTEM_PATH)
     try:
         if path.exists():
             return path.read_text(encoding="utf-8")
@@ -142,14 +141,14 @@ def _consolidate_changes(raw_changes: list[dict]) -> list[dict]:
         norm_key = clean_sec.lower()
 
         matched_idx = None
-        for i, existing in enumerate(merged_items):
+        for index, existing in enumerate(merged_items):
             e_norm = existing["clean_sec"].lower()
             if (
                 norm_key == e_norm
                 or (len(norm_key) >= 10 and norm_key in e_norm)
                 or (len(e_norm) >= 10 and e_norm in norm_key)
             ):
-                matched_idx = i
+                matched_idx = index
                 break
 
         if matched_idx is None:

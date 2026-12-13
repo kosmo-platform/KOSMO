@@ -153,7 +153,7 @@ def test_config_service_partial_snapshot_and_integrity_error_recovery(audit_db, 
     monkeypatch.setattr("app.modules.api_keys.service._validate_provider_api_key", lambda *args: (True, None))
     keys_svc = ApiKeysService()
     agents_svc = AgentConfigService()
-    keys_svc.save_key("", user_id, "deepseek", "sk-" + ("a" * 24))
+    keys_svc.save_key(user_id, "deepseek", "sk-" + ("a" * 24))
 
     with audit_db() as db:
         db.add(Project(id=proj_uuid, owner_id=user_uuid, name="Demo", description="Desc"))
@@ -167,7 +167,7 @@ def test_config_service_partial_snapshot_and_integrity_error_recovery(audit_db, 
             )
         )
 
-    configs = agents_svc.get_or_default("", user_id, proj_id)
+    configs = agents_svc.get_or_default(user_id, proj_id)
     assert configs["discovery.creator"]["provider"] == "deepseek"
     assert configs["roadmap.creator"]["provider"] == "deepseek"
 
@@ -490,7 +490,6 @@ def test_codegen_redacts_tool_call_args_and_api_keys(tmp_path):
         retention="keep",
         sync_github=False,
         stack="fastapi+react",
-        prompt="build",
         provider="deepseek",
         model="deepseek-chat",
         workspace_dir=tmp_path,
@@ -574,7 +573,6 @@ def test_quality_gates_fail_closed_and_guard_design(audit_db, monkeypatch):
 
     with pytest.raises(HTTPException) as exc1:
         analyze_service.apply_analyze_remediations(
-            access_token="t",
             project_id=proj_id,
             report_id=report_id,
             doc_key="requirements",
@@ -586,7 +584,6 @@ def test_quality_gates_fail_closed_and_guard_design(audit_db, monkeypatch):
     assert exc1.value.status_code == 502
 
     noop_analyze = analyze_service.apply_analyze_remediations(
-        access_token="t",
         project_id=proj_id,
         report_id=report_id,
         doc_key="requirements",
@@ -599,7 +596,6 @@ def test_quality_gates_fail_closed_and_guard_design(audit_db, monkeypatch):
 
     with pytest.raises(HTTPException) as exc2:
         clarify_service.apply_clarify_batch_proposals(
-            access_token="t",
             project_id=proj_id,
             session_id=clarify_id,
             doc_key="requirements",
@@ -612,7 +608,6 @@ def test_quality_gates_fail_closed_and_guard_design(audit_db, monkeypatch):
 
     # Explicit empty question_ids=[] should NOT apply Q1
     noop = clarify_service.apply_clarify_batch_proposals(
-        access_token="t",
         project_id=proj_id,
         session_id=clarify_id,
         doc_key="requirements",
@@ -625,7 +620,6 @@ def test_quality_gates_fail_closed_and_guard_design(audit_db, monkeypatch):
 
     with pytest.raises(HTTPException) as exc3:
         checklist_service.apply_checklist_remediations(
-            access_token="t",
             project_id=proj_id,
             checklist_id=chk_id,
             doc_key="design",

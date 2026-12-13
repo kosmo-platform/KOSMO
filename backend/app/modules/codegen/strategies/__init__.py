@@ -7,22 +7,10 @@ from __future__ import annotations
 
 from .base import CodegenStrategy
 from .cloud import CloudSandboxStrategy
+from .container import ContainerStrategy
 from .local import LocalStrategy
 
-try:
-    from .container import ContainerStrategy
-    DockerStrategy = ContainerStrategy
-except ImportError:
-    class DockerStrategy(CodegenStrategy):  # type: ignore[no-redef]
-        def provision(self, task):
-            raise NotImplementedError("DockerStrategy no implementada")
-        async def execute(self, handle, engine, task):
-            raise NotImplementedError("DockerStrategy no implementada")
-        def collect(self, handle):
-            raise NotImplementedError("DockerStrategy no implementada")
-        def cleanup(self, handle, retain_files=True):
-            raise NotImplementedError("DockerStrategy no implementada")
-    ContainerStrategy = DockerStrategy  # type: ignore[misc]
+DockerStrategy = ContainerStrategy
 
 
 _STRATEGY_MAP: dict[str, type[CodegenStrategy]] = {

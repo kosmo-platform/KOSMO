@@ -25,24 +25,24 @@ def _validate_feed_url(url: str) -> str:
 
 
 def _build_context_tier(provider: str, entry: dict[str, Any], threshold: int) -> CostTier | None:
-    t_in = validated_price(entry.get("input"))
-    t_out = validated_price(entry.get("output"))
-    if t_in is None or t_out is None:
+    tier_input = validated_price(entry.get("input"))
+    tier_output = validated_price(entry.get("output"))
+    if tier_input is None or tier_output is None:
         return None
-    t_cached = validated_price(entry.get("cache_read"))
-    t_write = validated_price(entry.get("cache_write"))
-    t_reason = validated_price(entry.get("reasoning"))
+    tier_cached = validated_price(entry.get("cache_read"))
+    tier_cache_write = validated_price(entry.get("cache_write"))
+    tier_reasoning = validated_price(entry.get("reasoning"))
     return CostTier(
         min_input_tokens=threshold,
-        input_price=t_in,
-        output_price=t_out,
-        cached_input_price=t_cached if t_cached is not None else t_in,
+        input_price=tier_input,
+        output_price=tier_output,
+        cached_input_price=tier_cached if tier_cached is not None else tier_input,
         cache_write_price=(
-            t_write
-            if t_write is not None
-            else (round(t_in * 1.25, 6) if provider == "anthropic" else t_in)
+            tier_cache_write
+            if tier_cache_write is not None
+            else (round(tier_input * 1.25, 6) if provider == "anthropic" else tier_input)
         ),
-        reasoning_price=t_reason,
+        reasoning_price=tier_reasoning,
     )
 
 
@@ -177,36 +177,40 @@ class ModelsDevPricingSource(BasePricingSource):
                 if not isinstance(cost, dict):
                     continue
 
-                inp = validated_price(cost.get("input"))
-                out = validated_price(cost.get("output"))
-                if inp is None or out is None:
+                input_cost = validated_price(cost.get("input"))
+                output_cost = validated_price(cost.get("output"))
+                if input_cost is None or output_cost is None:
                     continue
 
                 cached = validated_price(cost.get("cache_read"))
                 cache_write = validated_price(cost.get("cache_write"))
                 reasoning = validated_price(cost.get("reasoning"))
-                default_write = round(inp * 1.25, 6) if provider == "anthropic" else inp
+                default_write = round(input_cost * 1.25, 6) if provider == "anthropic" else input_cost
 
                 limit = model_obj.get("limit") if isinstance(model_obj.get("limit"), dict) else {}
-                ctx_raw = limit.get("context")
-                out_raw = limit.get("output")
+                context_window_raw = limit.get("context")
+                max_output_raw = limit.get("output")
                 context_window = (
-                    int(ctx_raw)
-                    if isinstance(ctx_raw, int) and not isinstance(ctx_raw, bool) and ctx_raw > 0
+                    int(context_window_raw)
+                    if isinstance(context_window_raw, int)
+                    and not isinstance(context_window_raw, bool)
+                    and context_window_raw > 0
                     else None
                 )
                 max_output = (
-                    int(out_raw)
-                    if isinstance(out_raw, int) and not isinstance(out_raw, bool) and out_raw > 0
+                    int(max_output_raw)
+                    if isinstance(max_output_raw, int)
+                    and not isinstance(max_output_raw, bool)
+                    and max_output_raw > 0
                     else None
                 )
 
                 parsed[provider][clean_id] = ModelRate(
                     provider=provider,
                     model_id=clean_id,
-                    input_price=inp,
-                    output_price=out,
-                    cached_input_price=cached if cached is not None else inp,
+                    input_price=input_cost,
+                    output_price=output_cost,
+                    cached_input_price=cached if cached is not None else input_cost,
                     cache_write_price=cache_write if cache_write is not None else default_write,
                     reasoning_price=reasoning,
                     context_window=context_window,

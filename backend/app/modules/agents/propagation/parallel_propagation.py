@@ -42,7 +42,6 @@ async def _run_in_thread(func: Callable, *args: Any, **kwargs: Any) -> Any:
 
 async def propagate_cascade(
     model: Any,
-    access_token: str,
     project_id: str,
     source_doc_key: str,
     source_spec_id: str | None,
@@ -56,7 +55,6 @@ async def propagate_cascade(
     try:
         return await _propagate_cascade_impl(
             model=model,
-            access_token=access_token,
             project_id=project_id,
             source_doc_key=source_doc_key,
             source_spec_id=source_spec_id,
@@ -71,7 +69,6 @@ async def propagate_cascade(
 
 async def _propagate_cascade_impl(
     model: Any,
-    access_token: str,
     project_id: str,
     source_doc_key: str,
     source_spec_id: str | None,
@@ -84,7 +81,7 @@ async def _propagate_cascade_impl(
     all_impacts: list[DownstreamImpact] = []
     if (source_original_content or "").strip() == (source_proposed_content or "").strip():
         return all_impacts
-    dk = source_doc_key.lower()
+    normalized_doc_key = source_doc_key.lower()
 
     def notify(msg: dict):
         if on_progress:
@@ -94,23 +91,22 @@ async def _propagate_cascade_impl(
     # -------------------------------------------------------------------------
     # CASE 1: Source is Discovery Brief (Global)
     # -------------------------------------------------------------------------
-    if dk in ("brief", "discovery"):
+    if normalized_doc_key in ("brief", "discovery"):
         # Fetch Roadmap and Specs
         global_artifacts = await _run_in_thread(
             fetch_downstream_generated_artifacts,
-            access_token=access_token,
             project_id=project_id,
             source_doc_key="brief",
         )
 
-        roadmap_arts = [a for a in global_artifacts if a.get("doc_key") == "roadmap"]
-        specs_arts = [a for a in global_artifacts if a.get("doc_key") == "specs"]
+        roadmap_artifacts = [artifact for artifact in global_artifacts if artifact.get("doc_key") == "roadmap"]
+        specs_artifacts = [artifact for artifact in global_artifacts if artifact.get("doc_key") == "specs"]
 
         updated_roadmap_content = None
         updated_specs_content = None
 
         # Wave 1: Roadmap Maestro
-        for r_art in roadmap_arts:
+        for roadmap_artifact in roadmap_artifacts:
             notify(progress_message("downstream", phase="roadmap"))
             imp = await _run_in_thread(
                 analyze_downstream_impact,
@@ -118,7 +114,7 @@ async def _propagate_cascade_impl(
                 source_original_content=source_original_content,
                 source_proposed_content=source_proposed_content,
                 proposed_change_summary=change_summary,
-                downstream_artifact=r_art,
+                downstream_artifact=roadmap_artifact,
                 source_doc_key="discovery",
             )
             all_impacts.append(imp)
@@ -126,7 +122,7 @@ async def _propagate_cascade_impl(
                 updated_roadmap_content = imp.proposed_content
 
         # Wave 2: Specs Globales
-        for s_art in specs_arts:
+        for specs_artifact in specs_artifacts:
             notify(progress_message("downstream", phase="specs"))
             imp = await _run_in_thread(
                 analyze_downstream_impact,
@@ -134,7 +130,7 @@ async def _propagate_cascade_impl(
                 source_original_content=source_original_content,
                 source_proposed_content=source_proposed_content,
                 proposed_change_summary=change_summary,
-                downstream_artifact=s_art,
+                downstream_artifact=specs_artifact,
                 roadmap_context=updated_roadmap_content,
                 source_doc_key="discovery",
             )
@@ -144,7 +140,7 @@ async def _propagate_cascade_impl(
 
         # Cascade into subphases: Specs -> Overview -> Requirements -> Design
         # Smart cutoff: only cascade into module subphases when Specs actually changed
-        existing_specs_str = specs_arts[0].get("content", "") if specs_arts else ""
+        existing_specs_str = specs_artifacts[0].get("content", "") if specs_artifacts else ""
         if (
             updated_specs_content
             and updated_specs_content.strip()
@@ -152,7 +148,6 @@ async def _propagate_cascade_impl(
         ):
             sub_impacts = await _cascade_from_specs(
                 model=model,
-                access_token=access_token,
                 project_id=project_id,
                 specs_original=existing_specs_str,
                 specs_proposed=updated_specs_content,
@@ -166,24 +161,23 @@ async def _propagate_cascade_impl(
     # -------------------------------------------------------------------------
     # CASE 2: Source is Roadmap Maestro (Global)
     # -------------------------------------------------------------------------
-    elif dk == "roadmap":
+    elif normalized_doc_key == "roadmap":
         global_artifacts = await _run_in_thread(
             fetch_downstream_generated_artifacts,
-            access_token=access_token,
             project_id=project_id,
             source_doc_key="roadmap",
         )
 
-        specs_arts = [a for a in global_artifacts if a.get("doc_key") == "specs"]
+        specs_artifacts = [artifact for artifact in global_artifacts if artifact.get("doc_key") == "specs"]
         updated_specs_content = None
 
         # Fetch brief for immutable business context
         brief_content = ""
         try:
-            p_uuid = uuid.UUID(project_id)
+            project_uuid = uuid.UUID(project_id)
             with get_sync_session() as session:
                 b_stmt = select(Document.content).where(
-                    Document.project_id == p_uuid,
+                    Document.project_id == project_uuid,
                     Document.doc_key == "brief",
                     Document.spec_id.is_(None),
                 )
@@ -194,7 +188,7 @@ async def _propagate_cascade_impl(
             logger.warning("[propagate_cascade] ORM fetch of brief failed: %s", exc)
 
         # Wave 1: Specs Globales
-        for s_art in specs_arts:
+        for specs_artifact in specs_artifacts:
             notify(progress_message("downstream", phase="specs"))
             imp = await _run_in_thread(
                 analyze_downstream_impact,
@@ -202,7 +196,7 @@ async def _propagate_cascade_impl(
                 source_original_content=source_original_content,
                 source_proposed_content=source_proposed_content,
                 proposed_change_summary=change_summary,
-                downstream_artifact=s_art,
+                downstream_artifact=specs_artifact,
                 source_doc_key="roadmap",
                 upstream_brief_context=brief_content,
             )
@@ -212,7 +206,7 @@ async def _propagate_cascade_impl(
 
         # Cascade into subphases: Specs -> Overview -> Requirements -> Design
         # Smart cutoff: only cascade into module subphases when Specs actually changed
-        existing_specs_str = specs_arts[0].get("content", "") if specs_arts else ""
+        existing_specs_str = specs_artifacts[0].get("content", "") if specs_artifacts else ""
         if (
             updated_specs_content
             and updated_specs_content.strip()
@@ -220,7 +214,6 @@ async def _propagate_cascade_impl(
         ):
             sub_impacts = await _cascade_from_specs(
                 model=model,
-                access_token=access_token,
                 project_id=project_id,
                 specs_original=existing_specs_str,
                 specs_proposed=updated_specs_content,
@@ -234,10 +227,9 @@ async def _propagate_cascade_impl(
     # -------------------------------------------------------------------------
     # CASE 3: Source is Specs Globales
     # -------------------------------------------------------------------------
-    elif dk == "specs":
+    elif normalized_doc_key == "specs":
         sub_impacts = await _cascade_from_specs(
             model=model,
-            access_token=access_token,
             project_id=project_id,
             specs_original=source_original_content,
             specs_proposed=source_proposed_content,
@@ -250,10 +242,9 @@ async def _propagate_cascade_impl(
     # -------------------------------------------------------------------------
     # CASE 4: Source is Overview of a specific module
     # -------------------------------------------------------------------------
-    elif dk == "overview":
+    elif normalized_doc_key == "overview":
         sub_impacts = await _cascade_from_overview(
             model=model,
-            access_token=access_token,
             project_id=project_id,
             spec_id=source_spec_id,
             overview_original=source_original_content,
@@ -267,10 +258,9 @@ async def _propagate_cascade_impl(
     # -------------------------------------------------------------------------
     # CASE 5: Source is Requirements of a specific module
     # -------------------------------------------------------------------------
-    elif dk == "requirements":
+    elif normalized_doc_key == "requirements":
         sub_impacts = await _cascade_from_requirements(
             model=model,
-            access_token=access_token,
             project_id=project_id,
             spec_id=source_spec_id,
             reqs_original=source_original_content,
@@ -286,7 +276,6 @@ async def _propagate_cascade_impl(
 
 async def _cascade_from_specs(
     model: Any,
-    access_token: str,
     project_id: str,
     specs_original: str,
     specs_proposed: str,
@@ -299,7 +288,6 @@ async def _cascade_from_specs(
     # Fetch all generated Overviews for this project
     overview_artifacts = await _run_in_thread(
         fetch_downstream_generated_artifacts,
-        access_token=access_token,
         project_id=project_id,
         source_doc_key="specs",
     )
@@ -310,18 +298,18 @@ async def _cascade_from_specs(
     # Wave: Overviews in PARALLEL
     notify(progress_message("downstream", phase="overview", count=len(overview_artifacts)))
 
-    async def _eval_overview(art: dict[str, Any]) -> DownstreamImpact:
+    async def _eval_overview(artifact: dict[str, Any]) -> DownstreamImpact:
         return await _run_in_thread(
             analyze_downstream_impact,
             model=model,
             source_original_content=specs_original,
             source_proposed_content=specs_proposed,
             proposed_change_summary=change_summary,
-            downstream_artifact=art,
+            downstream_artifact=artifact,
             source_doc_key="specs",
         )
 
-    overview_tasks = [_eval_overview(art) for art in overview_artifacts]
+    overview_tasks = [_eval_overview(artifact) for artifact in overview_artifacts]
     overview_impacts: list[DownstreamImpact] = await asyncio.gather(*overview_tasks, return_exceptions=False)
     results.extend(overview_impacts)
 
@@ -341,7 +329,6 @@ async def _cascade_from_specs(
         # Fetch requirements for this spec
         req_artifacts = await _run_in_thread(
             fetch_downstream_generated_artifacts,
-            access_token=access_token,
             project_id=project_id,
             source_doc_key="overview",
             source_spec_id=ov_imp.spec_id,
@@ -389,7 +376,6 @@ async def _cascade_from_specs(
     async def _eval_design_for_changed_reqs(req_imp: DownstreamImpact) -> list[DownstreamImpact]:
         design_artifacts = await _run_in_thread(
             fetch_downstream_generated_artifacts,
-            access_token=access_token,
             project_id=project_id,
             source_doc_key="requirements",
             source_spec_id=req_imp.spec_id,
@@ -426,7 +412,6 @@ async def _cascade_from_specs(
 
 async def _cascade_from_overview(
     model: Any,
-    access_token: str,
     project_id: str,
     spec_id: str | None,
     overview_original: str,
@@ -439,7 +424,6 @@ async def _cascade_from_overview(
 
     req_artifacts = await _run_in_thread(
         fetch_downstream_generated_artifacts,
-        access_token=access_token,
         project_id=project_id,
         source_doc_key="overview",
         source_spec_id=spec_id,
@@ -450,25 +434,25 @@ async def _cascade_from_overview(
 
     notify(progress_message("downstream", phase="requirements", count=len(req_artifacts)))
 
-    async def _eval_req(art: dict[str, Any]) -> DownstreamImpact:
+    async def _eval_req(artifact: dict[str, Any]) -> DownstreamImpact:
         return await _run_in_thread(
             analyze_downstream_impact,
             model=model,
             source_original_content=overview_original,
             source_proposed_content=overview_proposed,
             proposed_change_summary=change_summary,
-            downstream_artifact=art,
+            downstream_artifact=artifact,
             source_doc_key="overview",
         )
 
     req_impacts: list[DownstreamImpact] = await asyncio.gather(
-        *[_eval_req(art) for art in req_artifacts],
+        *[_eval_req(artifact) for artifact in req_artifacts],
         return_exceptions=False,
     )
     results.extend(req_impacts)
 
     # SMART CUTOFF: Only evaluate Design if Requirements changed
-    changed_reqs = [r for r in req_impacts if r.impact_level != "sin_cambio" and r.spec_id]
+    changed_reqs = [impact for impact in req_impacts if impact.impact_level != "sin_cambio" and impact.spec_id]
     if not changed_reqs:
         return results
 
@@ -477,7 +461,6 @@ async def _cascade_from_overview(
     async def _eval_design_for_req(req_imp: DownstreamImpact) -> list[DownstreamImpact]:
         design_artifacts = await _run_in_thread(
             fetch_downstream_generated_artifacts,
-            access_token=access_token,
             project_id=project_id,
             source_doc_key="requirements",
             source_spec_id=req_imp.spec_id,
@@ -507,7 +490,6 @@ async def _cascade_from_overview(
 
 async def _cascade_from_requirements(
     model: Any,
-    access_token: str,
     project_id: str,
     spec_id: str | None,
     reqs_original: str,
@@ -520,7 +502,6 @@ async def _cascade_from_requirements(
 
     design_artifacts = await _run_in_thread(
         fetch_downstream_generated_artifacts,
-        access_token=access_token,
         project_id=project_id,
         source_doc_key="requirements",
         source_spec_id=spec_id,
@@ -531,38 +512,42 @@ async def _cascade_from_requirements(
 
     seen_targets: set[tuple[str, str | None]] = set()
     deduped_artifacts = []
-    for art in design_artifacts:
-        key = (art.get("doc_key", ""), art.get("spec_id"))
+    for artifact in design_artifacts:
+        key = (artifact.get("doc_key", ""), artifact.get("spec_id"))
         if key not in seen_targets:
             seen_targets.add(key)
-            deduped_artifacts.append(art)
+            deduped_artifacts.append(artifact)
 
-    dep_req_arts = [a for a in deduped_artifacts if a.get("doc_key") == "requirements"]
-    design_only_arts = [a for a in deduped_artifacts if a.get("doc_key") != "requirements"]
+    dep_req_artifacts = [
+        artifact for artifact in deduped_artifacts if artifact.get("doc_key") == "requirements"
+    ]
+    design_only_artifacts = [
+        artifact for artifact in deduped_artifacts if artifact.get("doc_key") != "requirements"
+    ]
 
-    async def _eval_art(art: dict[str, Any]) -> DownstreamImpact:
+    async def _eval_art(artifact: dict[str, Any]) -> DownstreamImpact:
         return await _run_in_thread(
             analyze_downstream_impact,
             model=model,
             source_original_content=reqs_original,
             source_proposed_content=reqs_proposed,
             proposed_change_summary=change_summary,
-            downstream_artifact=art,
+            downstream_artifact=artifact,
             source_doc_key="requirements",
         )
 
-    if dep_req_arts:
-        notify(progress_message("downstream", phase="requirements", count=len(dep_req_arts)))
+    if dep_req_artifacts:
+        notify(progress_message("downstream", phase="requirements", count=len(dep_req_artifacts)))
         dep_impacts: list[DownstreamImpact] = await asyncio.gather(
-            *[_eval_art(art) for art in dep_req_arts],
+            *[_eval_art(artifact) for artifact in dep_req_artifacts],
             return_exceptions=False,
         )
         results.extend(dep_impacts)
 
-    if design_only_arts:
-        notify(progress_message("downstream", phase="design", count=len(design_only_arts)))
+    if design_only_artifacts:
+        notify(progress_message("downstream", phase="design", count=len(design_only_artifacts)))
         design_impacts: list[DownstreamImpact] = await asyncio.gather(
-            *[_eval_art(art) for art in design_only_arts],
+            *[_eval_art(artifact) for artifact in design_only_artifacts],
             return_exceptions=False,
         )
         results.extend(design_impacts)
@@ -572,7 +557,6 @@ async def _cascade_from_requirements(
 
 def propagate_cascade_sync(
     model: Any,
-    access_token: str,
     project_id: str,
     source_doc_key: str,
     source_spec_id: str | None,
@@ -596,7 +580,6 @@ def propagate_cascade_sync(
                     lambda: asyncio.run(
                         propagate_cascade(
                             model=model,
-                            access_token=access_token,
                             project_id=project_id,
                             source_doc_key=source_doc_key,
                             source_spec_id=source_spec_id,
@@ -613,7 +596,6 @@ def propagate_cascade_sync(
             return asyncio.run(
                 propagate_cascade(
                     model=model,
-                    access_token=access_token,
                     project_id=project_id,
                     source_doc_key=source_doc_key,
                     source_spec_id=source_spec_id,

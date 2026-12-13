@@ -40,33 +40,33 @@ def _assert_project_accessible(project_id: str) -> None:
     from app.modules.codegen.service import CodegenService
 
     try:
-        lock = CodegenLock("", project_id)
+        lock = CodegenLock(project_id)
         lock.assert_project_accessible(CodegenService.get_active_generation(project_id))
     except LockedError as exc:
         raise locked_error_to_http_exception(exc) from exc
 
 
-def _assert_doc_writable(access_token: str, project_id: str, doc_key: str, spec_id: str | None) -> None:
+def _assert_doc_writable(project_id: str, spec_id: str | None) -> None:
     """Guard de integridad codegen: docs congelados si hay un run activo en el proyecto."""
     from app.modules.codegen.lock import CodegenLock, LockedError, locked_error_to_http_exception
     from app.modules.codegen.service import CodegenService
 
     try:
-        lock = CodegenLock(access_token, project_id)
-        lock.assert_doc_writable(doc_key, spec_id, CodegenService.get_active_generation(project_id))
+        lock = CodegenLock(project_id)
+        lock.assert_doc_writable(spec_id, CodegenService.get_active_generation(project_id))
         if spec_id:
             lock.assert_phase_order(spec_id)
     except LockedError as exc:
         raise locked_error_to_http_exception(exc) from exc
 
 
-def _assert_specs_writable(access_token: str, project_id: str) -> None:
+def _assert_specs_writable(project_id: str) -> None:
     """Guard: la tabla de specs se congela mientras hay un run de codegen activo."""
     from app.modules.codegen.lock import CodegenLock, LockedError, locked_error_to_http_exception
     from app.modules.codegen.service import CodegenService
 
     try:
-        CodegenLock(access_token, project_id).assert_specs_table_writable(
+        CodegenLock(project_id).assert_specs_table_writable(
             CodegenService.get_active_generation(project_id)
         )
     except LockedError as exc:
@@ -96,21 +96,21 @@ def list_documents(
 ):
     """Get all documents for a project to check generated status."""
     _assert_project_accessible(project_id)
-    p_uuid = project.id
+    project_uuid = project.id
     with get_sync_session() as session:
         stmt = select(Document.doc_key, Document.spec_id, Document.generated, Document.content).where(
-            Document.project_id == p_uuid,
+            Document.project_id == project_uuid,
             Document.doc_key.notin_(HIDDEN_DOCUMENT_KEYS),
         )
         rows = session.execute(stmt).all()
         return [
             {
-                "doc_key": r[0],
-                "spec_id": str(r[1]) if r[1] else None,
-                "generated": r[2],
-                "content": r[3],
+                "doc_key": row[0],
+                "spec_id": str(row[1]) if row[1] else None,
+                "generated": row[2],
+                "content": row[3],
             }
-            for r in rows
+            for row in rows
         ]
 
 
@@ -132,20 +132,18 @@ def update_project_github_config(
 ):
     """Link/unlink a GitHub repository to a project, validating it against the GitHub API."""
     with get_sync_session() as session:
-        proj = session.get(Project, project.id)
-        if not proj or proj.deleted_at is not None:
+        db_project = session.get(Project, project.id)
+        if not db_project or db_project.deleted_at is not None:
             raise http_error("project_not_found", status_code=404)
 
-        current_repo = proj.github_repo_name
-        current_branch = proj.github_branch or "main"
+        current_repo = db_project.github_repo_name
+        current_branch = db_project.github_branch or "main"
         patch = payload.model_dump(exclude_unset=True)
 
         new_repo = current_repo
         if "repo_name" in patch:
             if patch["repo_name"]:
-                info = GitHubService().validate_repo(
-                    current_user.access_token, current_user.id, patch["repo_name"]
-                )
+                info = GitHubService().validate_repo(current_user.id, patch["repo_name"])
                 new_repo = info.full_name
             else:
                 new_repo = None
@@ -154,9 +152,9 @@ def update_project_github_config(
         if patch.get("branch"):
             new_branch = patch["branch"]
 
-        proj.github_repo_name = new_repo
-        proj.github_branch = new_branch or "main"
-        proj.updated_at = datetime.now(UTC)
+        db_project.github_repo_name = new_repo
+        db_project.github_branch = new_branch or "main"
+        db_project.updated_at = datetime.now(UTC)
 
         return ProjectGithubConfigResponse(
             repo_name=new_repo, branch=new_branch or "main", linked=bool(new_repo)
@@ -177,16 +175,16 @@ def get_document(
     if doc_key in HIDDEN_DOCUMENT_KEYS:
         raise http_error("document_not_found", status_code=404)
     _assert_project_accessible(project_id)
-    p_uuid = project.id
-    s_uuid = uuid.UUID(spec_id) if spec_id else None
+    project_uuid = project.id
+    spec_uuid = uuid.UUID(spec_id) if spec_id else None
 
     with get_sync_session() as session:
         stmt = select(Document.content, Document.generated).where(
-            Document.project_id == p_uuid,
+            Document.project_id == project_uuid,
             Document.doc_key == doc_key,
         )
-        if s_uuid:
-            stmt = stmt.where(Document.spec_id == s_uuid)
+        if spec_uuid:
+            stmt = stmt.where(Document.spec_id == spec_uuid)
         else:
             stmt = stmt.where(Document.spec_id.is_(None))
 
@@ -212,10 +210,10 @@ def update_document(
     if doc_key == "steering":
         raise http_error("steering_read_only", status_code=403)
     _assert_project_accessible(project_id)
-    _assert_doc_writable(current_user.access_token, project_id, doc_key, payload.spec_id)
+    _assert_doc_writable(project_id, payload.spec_id)
 
     if doc_key == "specs" and payload.spec_id is None:
-        _assert_specs_writable(current_user.access_token, project_id)
+        _assert_specs_writable(project_id)
 
     content_to_save = payload.content
     if doc_key == "brief":
@@ -223,27 +221,27 @@ def update_document(
 
         content_to_save = sanitize_brief_content(content_to_save) or content_to_save
 
-    p_uuid = project.id
+    project_uuid = project.id
     try:
-        s_uuid = uuid.UUID(str(payload.spec_id)) if payload.spec_id else None
+        spec_uuid = uuid.UUID(str(payload.spec_id)) if payload.spec_id else None
     except (ValueError, TypeError):
         raise http_error("spec_not_found", status_code=404) from None
 
     with get_sync_session() as session:
-        if doc_key == "specs" and s_uuid is None:
+        if doc_key == "specs" and spec_uuid is None:
             from app.modules.projects.spec_sync import parse_specs_document, reconcile_specs
 
             reconcile_specs(session, project, parse_specs_document(content_to_save))
-        if s_uuid is not None:
-            spec = session.scalar(select(Spec).where(Spec.id == s_uuid, Spec.project_id == p_uuid))
+        if spec_uuid is not None:
+            spec = session.scalar(select(Spec).where(Spec.id == spec_uuid, Spec.project_id == project_uuid))
             if spec is None:
                 raise http_error("spec_not_found", status_code=404)
         stmt = select(Document).where(
-            Document.project_id == p_uuid,
+            Document.project_id == project_uuid,
             Document.doc_key == doc_key,
         )
-        if s_uuid:
-            stmt = stmt.where(Document.spec_id == s_uuid)
+        if spec_uuid:
+            stmt = stmt.where(Document.spec_id == spec_uuid)
         else:
             stmt = stmt.where(Document.spec_id.is_(None))
 
@@ -254,8 +252,8 @@ def update_document(
             doc.updated_at = datetime.now(UTC)
         else:
             doc = Document(
-                project_id=p_uuid,
-                spec_id=s_uuid,
+                project_id=project_uuid,
+                spec_id=spec_uuid,
                 doc_key=doc_key,
                 content=content_to_save,
                 generated=True,
@@ -278,31 +276,31 @@ def get_project_specs(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Get all specs for a project with resolved dependency names."""
-    p_uuid = project.id
+    project_uuid = project.id
     with get_sync_session() as session:
         stmt = (
             select(Spec)
-            .where(Spec.project_id == p_uuid)
+            .where(Spec.project_id == project_uuid)
             .options(selectinload(Spec.dependencies))
             .order_by(Spec.position)
         )
         specs = session.scalars(stmt).all()
-        id_name_map = {str(s.id): s.name for s in specs}
+        id_name_map = {str(spec.id): spec.name for spec in specs}
 
         result = []
-        for s in specs:
-            deps_names = [id_name_map.get(str(dep.id), dep.name) for dep in s.dependencies]
+        for spec in specs:
+            deps_names = [id_name_map.get(str(dep.id), dep.name) for dep in spec.dependencies]
             result.append(
                 {
-                    "id": str(s.id),
-                    "project_id": str(s.project_id),
-                    "name": s.name,
-                    "display_name": s.display_name(project.content_language),
-                    "description": s.description,
-                    "position": s.position,
+                    "id": str(spec.id),
+                    "project_id": str(spec.project_id),
+                    "name": spec.name,
+                    "display_name": spec.display_name(project.content_language),
+                    "description": spec.description,
+                    "position": spec.position,
                     "dependencies": deps_names,
-                    "created_at": s.created_at.isoformat() if s.created_at else None,
-                    "updated_at": s.updated_at.isoformat() if s.updated_at else None,
+                    "created_at": spec.created_at.isoformat() if spec.created_at else None,
+                    "updated_at": spec.updated_at.isoformat() if spec.updated_at else None,
                 }
             )
         return result
@@ -318,7 +316,7 @@ def sync_project_specs(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Sync/Upsert specs for a project with Transitive Dependency Reduction & Topological Module Sorting."""
-    _assert_specs_writable(current_user.access_token, project_id)
+    _assert_specs_writable(project_id)
     from app.modules.projects.spec_sync import reconcile_specs
 
     with get_sync_session() as session:
@@ -332,7 +330,7 @@ def sync_project_specs(
                     "display_name": spec.display_name(project.content_language),
                     "description": spec.description,
                     "position": spec.position,
-                    "dependencies": [d.name for d in spec.dependencies],
+                    "dependencies": [dependency.name for dependency in spec.dependencies],
                 }
                 for spec in records
             ],

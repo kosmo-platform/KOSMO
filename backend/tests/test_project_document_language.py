@@ -204,7 +204,7 @@ def test_chat_uses_project_language_not_user_message(monkeypatch):
     monkeypatch.setattr(chat, "_get_conversation_history_messages", lambda *args, **kwargs: [])
     monkeypatch.setattr(chat, "_log_chat_token_usage", lambda *args: None)
     result = chat.run_discovery_chat_agent(
-        "p", "u", "token", "key", "openai", "model", "Quiero ajustar el alcance"
+        "p", "u", "key", "openai", "model", "Quiero ajustar el alcance"
     )
     assert result["has_proposal"] is False
     messages = raw.invoke.call_args.args[0]

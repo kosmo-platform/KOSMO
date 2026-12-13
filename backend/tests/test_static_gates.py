@@ -34,7 +34,6 @@ def _make_task(workspace: Path, *, spec_id: str | None = "spec-1") -> CodegenTas
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="deepseek",
         model="deepseek-chat",
         api_keys={},
@@ -180,7 +179,7 @@ class PersistentRuntimeAndBatchVerifierTests(unittest.TestCase):
     def test_sandbox_verifier_batch_reuses_single_container(self) -> None:
         (self.workspace / "src" / "backend").mkdir(parents=True)
         task = _make_task(self.workspace, spec_id=None)
-        verifier = SandboxVerifier(task, [])
+        verifier = SandboxVerifier(task)
         mock_container = MagicMock()
         mock_container.exec_run.return_value = MagicMock(exit_code=0, output=b"ok")
         mock_client = MagicMock()
@@ -812,7 +811,7 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
         ):
             cfg.return_value.get_or_default.return_value = {"code": {"provider": "anthropic", "model": ""}}
             prov, model = technical_planning.resolve_code_agent_provider_and_model(
-                "tok", "usr", "proj", {"anthropic": "sk-ant"}
+                "usr", "proj", {"anthropic": "sk-ant"}
             )
             self.assertEqual((prov, model), ("anthropic", "claude-sonnet-4-5"))
 

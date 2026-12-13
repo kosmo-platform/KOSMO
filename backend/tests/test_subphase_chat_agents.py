@@ -37,12 +37,12 @@ class TestSubphaseChatAgents(unittest.TestCase):
         """Verify _read_design_from_db queries the documents table correctly."""
         mock_read_doc.return_value = '{"classes": []}'
 
-        content = _read_design_from_db("test_token", "proj_123", "spec_456")
+        content = _read_design_from_db("proj_123", "spec_456")
         self.assertEqual(content, '{"classes": []}')
         mock_read_doc.assert_called_once_with("proj_123", "design", "spec_456")
 
         # None spec_id returns None immediately
-        self.assertIsNone(_read_design_from_db("test_token", "proj_123", None))
+        self.assertIsNone(_read_design_from_db("proj_123", None))
 
     @patch("app.modules.agents.service._resolve_model")
     @patch("app.modules.agents.service._read_project_info_from_db")
@@ -95,7 +95,6 @@ class TestSubphaseChatAgents(unittest.TestCase):
         res = run_design_chat_agent(
             project_id="proj_123",
             user_id="user_abc",
-            access_token="tok",
             api_key="key",
             provider="openai",
             model_name="gpt-4o",
@@ -178,7 +177,6 @@ class TestSubphaseChatAgents(unittest.TestCase):
                 doc_key="overview",
                 project_id="proj_123",
                 user_id="user_abc",
-                access_token="tok",
                 api_key="key",
                 provider="openai",
                 model_name="gpt-4o",

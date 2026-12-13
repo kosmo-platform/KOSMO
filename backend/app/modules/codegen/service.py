@@ -39,9 +39,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.crypto import redact_secrets
-from app.core.provider_catalog import (
-    LLM_PROVIDERS,
-)
+from app.core.provider_catalog import LLM_PROVIDERS
 from app.core.workspace import project_workspace
 from app.db.session import get_sync_session
 from app.modules.api_keys.service import ApiKeysService
@@ -91,13 +89,9 @@ from app.modules.codegen.verification import (
 from app.modules.github.service import GitHubService
 from app.modules.projects.models import Document, Project, Spec
 
-_read_generated_text = static_gates.read_generated_text
-
-
 PROJECT_DOC_KEYS = ("brief", "roadmap", "steering")
 
 EVENT_LOG_MAX = 500
-MIN_GENERATED_TASKS_LENGTH = 30
 SUBSCRIBER_QUEUE_MAX = 100
 FINISH_GRACE_SECONDS = 600  # gracia post-fin: el run sigue consultable 10 min
 
@@ -235,14 +229,14 @@ class CodegenService:
                             "[CodegenService] Documentos base cambiados para spec %s; se regenerarán contrato y tareas",
                             spec_id,
                         )
-        api_keys = ApiKeysService().get_keys(token, user_id)
+        api_keys = ApiKeysService().get_keys(user_id)
         if payload.publish_only and not publishable:
             raise CodegenError("code_not_generated", "No hay código verificado para publicar en esta especificación", 409)
         provider, model = (
             ("", "")
             if payload.publish_only
             else technical_planning.resolve_code_agent_provider_and_model(
-                token, user_id, project_id, api_keys
+                user_id, project_id, api_keys
             )
         )
 
@@ -253,7 +247,7 @@ class CodegenService:
 
             busy = self.get_active_generation(project_id) is not None
             try:
-                CodegenLock(token, project_id).assert_codegen_allowed(spec_id, busy)
+                CodegenLock(project_id).assert_codegen_allowed(spec_id, busy)
             except LockedError as exc:
                 raise CodegenError(exc.code, exc.message, 409) from exc
 
@@ -278,7 +272,6 @@ class CodegenService:
                     **planning_kwargs,
                     "github_repo_name": github_repo_name,
                     "github_branch": github_branch,
-                    "token": token,
                 }
             else:
                 if (
@@ -289,7 +282,6 @@ class CodegenService:
                 ):
                     with contextlib.suppress(Exception):
                         GitHubService().prepare_workspace_repo(
-                            token,
                             user_id,
                             github_repo_name,
                             github_branch,
@@ -310,7 +302,6 @@ class CodegenService:
             retention="keep" if payload.publish_only else payload.retention or settings.codegen_retention,
             sync_github=True if payload.publish_only else payload.sync_github if payload.sync_github is not None else settings.codegen_sync_github,
             stack=settings.codegen_stack,
-            prompt="",
             provider=provider,
             model=model,
             api_keys=api_keys,
@@ -475,7 +466,7 @@ class CodegenService:
         if task.publish_only:
             return ("project_busy", "Hay otra ejecución activa en este proyecto") if busy else None
         try:
-            CodegenLock(task.access_token, task.project_id).assert_codegen_allowed(task.spec_id, busy)
+            CodegenLock(task.project_id).assert_codegen_allowed(task.spec_id, busy)
             return None
         except LockedError as exc:
             return exc.code, exc.message
@@ -859,7 +850,6 @@ class CodegenService:
                 planning_repo_synced = bool(
                     await asyncio.to_thread(
                         GitHubService().prepare_workspace_repo,
-                        pending_plan["token"],
                         pending_plan["user_id"],
                         pending_plan["github_repo_name"],
                         pending_plan["github_branch"],
@@ -889,7 +879,6 @@ class CodegenService:
             try:
                 was_cloned = await asyncio.to_thread(
                     GitHubService().prepare_workspace_repo,
-                    task.access_token,
                     task.user_id,
                     task.repo_name,
                     task.branch,
@@ -1021,7 +1010,7 @@ class CodegenService:
             continuation_started_ms = int(time.time() * 1000)
             turn_start_seq = task.seq_counter
             had_session = bool(task.session_id)
-            cont_error = await self._consume_execution_stream(
+            continuation_error = await self._consume_execution_stream(
                 handle,
                 engine,
                 task,
@@ -1031,14 +1020,14 @@ class CodegenService:
             )
             if (
                 not task.cancel_requested
-                and cont_error
+                and continuation_error
                 and had_session
-                and cont_error.get("code") == "agent_error"
+                and continuation_error.get("code") == "agent_error"
             ):
                 task.session_id = None
                 continuation_started_ms = int(time.time() * 1000)
                 turn_start_seq = task.seq_counter
-                cont_error = await self._consume_execution_stream(
+                continuation_error = await self._consume_execution_stream(
                     handle, engine, task, strategy, prompt_override=continuation_prompt
                 )
             if task.cancel_requested:
@@ -1047,11 +1036,11 @@ class CodegenService:
                 task.session_id = resolve_workspace_session_id(
                     task.workspace_dir, since_ms=continuation_started_ms
                 )
-            if cont_error:
-                unpublished = cont_error.get("_unpublished_event")
+            if continuation_error:
+                unpublished = continuation_error.get("_unpublished_event")
                 if unpublished is not None:
                     self._emit_and_record_event(task, unpublished)
-                return cont_error.get("code") or "error", cont_error.get("message") or ""
+                return continuation_error.get("code") or "error", continuation_error.get("message") or ""
 
             write_deploy_files(task.workspace_dir, task)
             write_base_scaffold(task.workspace_dir, task)
@@ -1433,7 +1422,6 @@ class CodegenService:
         try:
             return await asyncio.to_thread(
                 GitHubService().commit_and_push_workspace,
-                task.access_token,
                 task.user_id,
                 task.repo_name,
                 task.branch,
@@ -1560,7 +1548,7 @@ class CodegenService:
                 self._emit_and_record_event(task, status_event("pushing", "publicando código existente en GitHub"))
                 git_commit_info = await asyncio.to_thread(
                     GitHubService().commit_and_push_workspace,
-                    task.access_token, task.user_id, task.repo_name, task.branch,
+                    task.user_id, task.repo_name, task.branch,
                     str(task.workspace_dir), workspace_git.commit_message(task),
                     process_cb=lambda git_process: self._register_git_subprocess(task.run_id, git_process),
                 )

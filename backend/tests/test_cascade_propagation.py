@@ -44,7 +44,6 @@ class TestCascadePropagation(unittest.TestCase):
         mock_session.execute.side_effect = mock_execute
 
         artifacts = fetch_downstream_generated_artifacts(
-            access_token="fake_token",
             project_id="00000000-0000-0000-0000-000000000099",
             source_doc_key="specs",
         )
@@ -81,7 +80,6 @@ class TestCascadePropagation(unittest.TestCase):
         mock_session.execute.side_effect = mock_execute
 
         artifacts = fetch_downstream_generated_artifacts(
-            access_token="fake_token",
             project_id="00000000-0000-0000-0000-000000000099",
             source_doc_key="overview",
             source_spec_id=spec_1,
@@ -122,7 +120,6 @@ class TestCascadePropagation(unittest.TestCase):
         mock_session.execute.side_effect = mock_execute
 
         artifacts = fetch_downstream_generated_artifacts(
-            access_token="fake_token",
             project_id="00000000-0000-0000-0000-000000000099",
             source_doc_key="requirements",
             source_spec_id=spec_1,
@@ -273,7 +270,6 @@ class TestCascadePropagation(unittest.TestCase):
 
         impacts = propagate_cascade_sync(
             model=MagicMock(),
-            access_token="fake_token",
             project_id="p123",
             source_doc_key="specs",
             source_spec_id=None,
@@ -354,7 +350,6 @@ class TestCascadePropagation(unittest.TestCase):
                 doc_key="brief",
                 project_id="p123",
                 user_id="u123",
-                access_token="fake_token",
                 api_key="fake_key",
                 provider="gemini",
                 model_name="gemini-2.5-flash",
@@ -380,7 +375,6 @@ class TestCascadePropagation(unittest.TestCase):
         impacts = asyncio.run(
             propagate_cascade(
                 model=MagicMock(),
-                access_token="tok",
                 project_id="00000000-0000-0000-0000-000000000099",
                 source_doc_key="brief",
                 source_spec_id=None,
@@ -420,7 +414,6 @@ class TestCascadePropagation(unittest.TestCase):
             impacts = asyncio.run(
                 propagate_cascade(
                     model=MagicMock(),
-                    access_token="tok",
                     project_id="00000000-0000-0000-0000-000000000099",
                     source_doc_key="roadmap",
                     source_spec_id=None,

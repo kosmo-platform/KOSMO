@@ -91,7 +91,6 @@ def test_codegen_usage_is_recorded_once_with_reasoning_as_output():
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="deepseek",
         model="deepseek-flash",
         api_keys={},

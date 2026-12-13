@@ -112,9 +112,8 @@ def migration_guard(workspace: Path) -> list[str]:
     return problems
 
 
-def migration_check_command(workspace: Path) -> list[str]:
+def migration_check_command() -> list[str]:
     """Genera y valida migraciones dentro de un PostgreSQL/SQLite efímero."""
-    del workspace
     script = (
         "set -eu\n"
         'if [ -z "${DATABASE_URL:-}" ]; then echo "DATABASE_URL no configurada"; exit 1; fi\n'
@@ -210,14 +209,12 @@ def frontend_dependencies_current(workspace: Path, frontend_dir: Path) -> bool:
 def verification_checks(
     workspace: Path,
     level: str,
-    spec_id: str | None = None,
     *,
     include_e2e: bool = True,
     allow_missing_frontend_deps: bool = False,
     skip_playwright_smoke: bool = False,
 ) -> list[tuple[str, str, list[str]]]:
     """Toolchain determinista que el pipeline ejecuta (no confía en el agente)."""
-    del spec_id
     workspace_python_cmd = resolve_workspace_python_executable(workspace)
     ruff_cmd = build_managed_ruff_command()
 
@@ -257,7 +254,7 @@ def verification_checks(
             (
                 get_db_target().migration_check_name,
                 "src/backend",
-                migration_check_command(workspace),
+                migration_check_command(),
             )
         )
         ruff_migrations_cmd = [*ruff_cmd[:-1], "migrations/versions"] if ruff_cmd and ruff_cmd[-1] == "." else ruff_cmd
@@ -359,10 +356,10 @@ def build_remediation_prompt(
     """Generates a targeted remediation prompt for OpenCode to fix verification failures."""
     if len(problems) > 15:
         priority = [
-            p for p in problems if not p.startswith(("Tarea incumplida:", "Trazabilidad:"))
+            problem for problem in problems if not problem.startswith(("Tarea incumplida:", "Trazabilidad:"))
         ]
-        missing_tasks = [p for p in problems if p.startswith("Tarea incumplida:")]
-        missing_trace = [p for p in problems if p.startswith("Trazabilidad:")]
+        missing_tasks = [problem for problem in problems if problem.startswith("Tarea incumplida:")]
+        missing_trace = [problem for problem in problems if problem.startswith("Trazabilidad:")]
         selected = priority[:12] + missing_tasks[:3] + missing_trace[:6]
         omitted = max(0, len(problems) - len(selected))
         problem_lines = [f"• {verification_issue}" for verification_issue in selected]
@@ -452,8 +449,7 @@ def missing_spec_tasks(task: CodegenTask) -> list[str]:
     tasks_text = str(spec_docs.get("tasks") or "") if tasks_valid else ""
     if not tasks_text.strip() or not tasks_valid:
         return []
-    contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
-    return verify_task_files(task.workspace_dir, tasks_text, contract)
+    return verify_task_files(task.workspace_dir, tasks_text)
 
 
 def build_task_continuation_prompt(
@@ -531,8 +527,7 @@ def collect_static_and_contract_issues(
         tasks_valid = spec_docs.get("tasks_valid") is not False
         tasks_text = str(spec_docs.get("tasks") or "") if tasks_valid else ""
         if tasks_text and tasks_valid:
-            contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
-            task_issues = verify_task_files(workspace_dir, tasks_text, contract)
+            task_issues = verify_task_files(workspace_dir, tasks_text)
             non_blocking.extend(f"Tarea incumplida: {issue}" for issue in task_issues)
 
         technical_raw = str(spec_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
@@ -712,7 +707,6 @@ async def run_verification_and_collect_issues(
     stage1_checks = verification_checks(
         workspace_dir,
         task.level,
-        task.spec_id,
         include_e2e=False,
         allow_missing_frontend_deps=task.publish_only,
         skip_playwright_smoke=will_run_real_e2e,
@@ -723,7 +717,6 @@ async def run_verification_and_collect_issues(
             for check in verification_checks(
                 workspace_dir,
                 task.level,
-                task.spec_id,
                 include_e2e=True,
                 allow_missing_frontend_deps=task.publish_only,
             )
@@ -776,7 +769,6 @@ async def run_verification_and_collect_issues(
                 verifier_env["TEST_DATABASE_URL"] = db_sandbox.dev_database_url
         verifier = SandboxVerifier(
             task,
-            stage1_checks,
             network_name=db_sandbox.network_name if db_sandbox else None,
             extra_environment=verifier_env,
         )
@@ -877,7 +869,6 @@ async def run_verification_and_collect_issues(
                     for check in verification_checks(
                         workspace_dir,
                         task.level,
-                        task.spec_id,
                         include_e2e=True,
                         allow_missing_frontend_deps=task.publish_only,
                     )

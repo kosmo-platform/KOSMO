@@ -100,25 +100,25 @@ def manifest(project_id: str, user_id: str):
                     "project": [project.name, project.description, project.content_language],
                     "docs": sorted(
                         (
-                            str(d.id),
-                            d.doc_key,
-                            str(d.spec_id),
-                            d.generated,
-                            str(d.updated_at),
-                            digest(d.content or ""),
+                            str(document.id),
+                            document.doc_key,
+                            str(document.spec_id),
+                            document.generated,
+                            str(document.updated_at),
+                            digest(document.content or ""),
                         )
-                        for d in docs
+                        for document in docs
                     ),
                     "specs": [
                         (
-                            str(s.id),
-                            s.name,
-                            s.description,
-                            s.position,
-                            str(s.updated_at),
-                            s.localized_names,
+                            str(spec.id),
+                            spec.name,
+                            spec.description,
+                            spec.position,
+                            str(spec.updated_at),
+                            spec.localized_names,
                         )
-                        for s in specs
+                        for spec in specs
                     ],
                 },
                 ensure_ascii=False,
@@ -130,13 +130,13 @@ def manifest(project_id: str, user_id: str):
 def translator_config(user, project_id: str):
     cfg = (
         AgentConfigService()
-        .get_or_default(user.access_token, user.id, project_id)
+        .get_or_default(user.id, project_id)
         .get("translator", {})
     )
     provider, model = cfg.get("provider"), cfg.get("model")
     if provider not in LLM_PROVIDERS or not model:
         raise HTTPException(400, detail="translation_agent_missing")
-    keys = ApiKeysService().get_keys(user.access_token, user.id)
+    keys = ApiKeysService().get_keys(user.id)
     if not keys.get(provider):
         raise HTTPException(400, detail="translation_key_missing")
     return provider, model, keys[provider]
@@ -327,7 +327,6 @@ async def translate_project(project_id: str, user, target: str, expected: str, e
                 tracker = TokenUsageLoggerCallback(
                     project_id=project_id,
                     user_id=user.id,
-                    access_token=user.access_token,
                     feature="translation",
                     stage=item.doc_key,
                     agent_role="Traductor",

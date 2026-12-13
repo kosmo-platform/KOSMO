@@ -23,7 +23,6 @@ def _task(workspace: Path, *, has_auth: bool = False) -> CodegenTask:
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},

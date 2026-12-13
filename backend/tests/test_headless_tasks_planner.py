@@ -147,7 +147,6 @@ def test_build_prompt_includes_tasks_rule_when_tasks_present(tmp_path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="anthropic",
         model="claude-3-5-sonnet",
         api_keys={},

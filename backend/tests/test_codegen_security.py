@@ -30,7 +30,6 @@ def _task(tmp_path: Path, api_keys: dict[str, str]) -> CodegenTask:
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="openai",
         model="gpt-4o",
         api_keys=api_keys,
@@ -80,7 +79,7 @@ def test_container_runner_does_not_receive_github_token(tmp_path):
 
 def test_verifier_container_environment_has_no_backend_secrets(tmp_path):
     task = _task(tmp_path, {"openai": "sk-test"})
-    verifier = SandboxVerifier(task, [])
+    verifier = SandboxVerifier(task)
     environment = verifier._environment()
     assert set(environment) == sandbox_environment_names()
     assert "JWT_SECRET_KEY" not in environment
@@ -94,7 +93,6 @@ def test_verifier_merges_ephemeral_database_environment(tmp_path):
     task = _task(tmp_path, {"openai": "sk-test"})
     verifier = SandboxVerifier(
         task,
-        [],
         extra_environment={"DATABASE_URL": "postgresql://postgres:test@db:5432/test"},
     )
     environment = verifier.container_environment()
@@ -122,7 +120,7 @@ def test_symlink_is_not_followed_by_deploy_writer(tmp_path):
 def test_sandbox_verification_fails_closed_without_docker(tmp_path, monkeypatch):
     (tmp_path / "src" / "backend").mkdir(parents=True)
     task = _task(tmp_path, {"openai": "sk-test"})
-    verifier = SandboxVerifier(task, [])
+    verifier = SandboxVerifier(task)
     monkeypatch.setattr(
         "app.modules.codegen.verification.RuntimeEnvironment.get_docker_client",
         lambda: (_ for _ in ()).throw(RuntimeError("daemon down")),

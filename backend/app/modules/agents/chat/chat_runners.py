@@ -140,7 +140,6 @@ logger = logging.getLogger(__name__)
 def run_discovery_chat_agent(
     project_id: str,
     user_id: str,
-    access_token: str,
     api_key: str,
     provider: str,
     model_name: str,
@@ -149,8 +148,8 @@ def run_discovery_chat_agent(
 ) -> dict:
     """Execute the discovery conversational chat assistant to analyze user requests and produce proposals."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    current_brief = (current_content and current_content.strip()) or _read_brief_from_db(access_token, project_id) or ""
-    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    current_brief = (current_content and current_content.strip()) or _read_brief_from_db(project_id) or ""
+    proj_info = _read_project_info_from_db(project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
     resolved_model = project_document_model(
         resolved_model, project_id, 'brief', language=proj_info.get("content_language", "es")
@@ -166,7 +165,7 @@ def run_discovery_chat_agent(
     )
 
     history_msgs = dedupe_trailing_user_message(
-        _get_conversation_history_messages(access_token, project_id, "brief", None, limit=8),
+        _get_conversation_history_messages(project_id, "brief", None, limit=8),
         message,
     )
     messages = [
@@ -176,9 +175,11 @@ def run_discovery_chat_agent(
     ]
 
     try:
-        res = resolved_model.invoke(messages)
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Brief", user_prompt, res)
-        content_text = extract_response_text(res)
+        model_response = resolved_model.invoke(messages)
+        _log_chat_token_usage(
+            project_id, user_id, provider, model_name, "Brief", user_prompt, model_response
+        )
+        content_text = extract_response_text(model_response)
 
         parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
         if parsed:
@@ -202,16 +203,15 @@ def run_discovery_chat_agent(
             if parsed.get("has_proposal") and isinstance(parsed.get("proposal"), dict):
                 parsed["proposal"]["doc_key"] = "brief"
                 parsed["proposal"]["original_content"] = current_brief
-                p_content = parsed["proposal"].get("proposed_content", "")
-                if p_content:
-                    parsed["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
+                proposed_content = parsed["proposal"].get("proposed_content", "")
+                if proposed_content:
+                    parsed["proposal"]["proposed_content"] = sanitize_brief_content(proposed_content)
 
                 # Execute downstream cascade propagation analysis (Discovery -> Roadmap -> Specs -> Subphases)
                 try:
                     from app.modules.agents.propagation import propagate_cascade_sync
                     impacts = propagate_cascade_sync(
                         model=resolved_model,
-                        access_token=access_token,
                         project_id=project_id,
                         source_doc_key="brief",
                         source_spec_id=None,
@@ -223,7 +223,6 @@ def run_discovery_chat_agent(
                             "user_id": user_id,
                             "provider": provider,
                             "model": model_name,
-                            "access_token": access_token,
                         },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
@@ -246,7 +245,6 @@ def run_discovery_chat_agent(
 def run_roadmap_chat_agent(
     project_id: str,
     user_id: str,
-    access_token: str,
     api_key: str,
     provider: str,
     model_name: str,
@@ -255,9 +253,9 @@ def run_roadmap_chat_agent(
 ) -> dict:
     """Execute the roadmap conversational chat assistant to analyze user requests and produce proposals."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    current_roadmap = (current_content and current_content.strip()) or _read_roadmap_from_db(access_token, project_id) or ""
-    brief_content = _read_brief_from_db(access_token, project_id) or ""
-    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    current_roadmap = (current_content and current_content.strip()) or _read_roadmap_from_db(project_id) or ""
+    brief_content = _read_brief_from_db(project_id) or ""
+    proj_info = _read_project_info_from_db(project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
     resolved_model = project_document_model(
         resolved_model, project_id, 'roadmap', language=proj_info.get("content_language", "es")
@@ -281,7 +279,7 @@ def run_roadmap_chat_agent(
     )
 
     history_msgs = dedupe_trailing_user_message(
-        _get_conversation_history_messages(access_token, project_id, "roadmap", None, limit=8),
+        _get_conversation_history_messages(project_id, "roadmap", None, limit=8),
         message,
     )
     messages = [
@@ -291,9 +289,11 @@ def run_roadmap_chat_agent(
     ]
 
     try:
-        res = resolved_model.invoke(messages)
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Roadmap", user_prompt, res)
-        content_text = extract_response_text(res)
+        model_response = resolved_model.invoke(messages)
+        _log_chat_token_usage(
+            project_id, user_id, provider, model_name, "Roadmap", user_prompt, model_response
+        )
+        content_text = extract_response_text(model_response)
 
         parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
         if parsed:
@@ -308,7 +308,6 @@ def run_roadmap_chat_agent(
                     from app.modules.agents.propagation import propagate_cascade_sync
                     impacts = propagate_cascade_sync(
                         model=resolved_model,
-                        access_token=access_token,
                         project_id=project_id,
                         source_doc_key="roadmap",
                         source_spec_id=None,
@@ -320,7 +319,6 @@ def run_roadmap_chat_agent(
                             "user_id": user_id,
                             "provider": provider,
                             "model": model_name,
-                            "access_token": access_token,
                         },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
@@ -344,7 +342,6 @@ def run_roadmap_chat_agent(
 def run_specs_chat_agent(
     project_id: str,
     user_id: str,
-    access_token: str,
     api_key: str,
     provider: str,
     model_name: str,
@@ -357,31 +354,31 @@ def run_specs_chat_agent(
     if current_content and current_content.strip() and "###" in current_content:
         current_specs = current_content.strip()
     else:
-        specs_list = _read_specs_from_db(access_token, project_id)
+        specs_list = _read_specs_from_db(project_id)
         if specs_list:
             lines = ["# Especificaciones del Producto\n\n## Módulos Identificados\n"]
-            for idx, s in enumerate(specs_list, start=1):
-                deps_raw = s.get("dependencies", "Ninguna")
+            for idx, spec_item in enumerate(specs_list, start=1):
+                deps_raw = spec_item.get("dependencies", "Ninguna")
                 if isinstance(deps_raw, list):
                     deps_str = ", ".join(deps_raw) if deps_raw else "Ninguna"
                 else:
                     deps_str = str(deps_raw) if deps_raw else "Ninguna"
                 lines.append(
-                    f"### {idx}. {s.get('name', '')}\n"
-                    f"- **Descripción:** {s.get('description', '')}\n"
+                    f"### {idx}. {spec_item.get('name', '')}\n"
+                    f"- **Descripción:** {spec_item.get('description', '')}\n"
                     f"- **Dependencias:** {deps_str}\n"
                 )
             current_specs = "\n".join(lines)
         else:
             current_specs = (current_content and current_content.strip()) or "# Especificaciones del Producto\n\nNo se han identificado módulos aún."
 
-    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_info = _read_project_info_from_db(project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
     resolved_model = project_document_model(
         resolved_model, project_id, 'specs', language=proj_info.get("content_language", "es")
     )
-    brief_content = _read_brief_from_db(access_token, project_id) or ""
-    roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
+    brief_content = _read_brief_from_db(project_id) or ""
+    roadmap_content = _read_roadmap_from_db(project_id) or ""
 
     system_prompt = _load_specs_chat_system()
 
@@ -408,7 +405,7 @@ def run_specs_chat_agent(
     )
 
     history_msgs = dedupe_trailing_user_message(
-        _get_conversation_history_messages(access_token, project_id, "specs", None, limit=8),
+        _get_conversation_history_messages(project_id, "specs", None, limit=8),
         message,
     )
     messages = [
@@ -418,9 +415,11 @@ def run_specs_chat_agent(
     ]
 
     try:
-        res = resolved_model.invoke(messages)
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Specs", user_prompt, res)
-        content_text = extract_response_text(res)
+        model_response = resolved_model.invoke(messages)
+        _log_chat_token_usage(
+            project_id, user_id, provider, model_name, "Specs", user_prompt, model_response
+        )
+        content_text = extract_response_text(model_response)
 
         parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
         if parsed:
@@ -435,7 +434,6 @@ def run_specs_chat_agent(
                     from app.modules.agents.propagation import propagate_cascade_sync
                     impacts = propagate_cascade_sync(
                         model=resolved_model,
-                        access_token=access_token,
                         project_id=project_id,
                         source_doc_key="specs",
                         source_spec_id=None,
@@ -447,7 +445,6 @@ def run_specs_chat_agent(
                             "user_id": user_id,
                             "provider": provider,
                             "model": model_name,
-                            "access_token": access_token,
                         },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
@@ -470,7 +467,6 @@ def run_specs_chat_agent(
 def run_overview_chat_agent(
     project_id: str,
     user_id: str,
-    access_token: str,
     api_key: str,
     provider: str,
     model_name: str,
@@ -480,12 +476,12 @@ def run_overview_chat_agent(
 ) -> dict:
     """Execute the overview conversational chat assistant to analyze user requests and produce proposals."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    current_doc = (current_content and current_content.strip()) or _read_overview_from_db(access_token, project_id, spec_id) or ""
-    brief_content = _read_brief_from_db(access_token, project_id) or ""
-    roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
-    specs_list = _read_specs_from_db(access_token, project_id) or []
-    spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
-    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    current_doc = (current_content and current_content.strip()) or _read_overview_from_db(project_id, spec_id) or ""
+    brief_content = _read_brief_from_db(project_id) or ""
+    roadmap_content = _read_roadmap_from_db(project_id) or ""
+    specs_list = _read_specs_from_db(project_id) or []
+    spec_info = _read_spec_info_from_db(project_id, spec_id) or {}
+    proj_info = _read_project_info_from_db(project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
     resolved_model = project_document_model(
         resolved_model, project_id, 'overview', language=proj_info.get("content_language", "es")
@@ -512,7 +508,7 @@ def run_overview_chat_agent(
     )
 
     history_msgs = dedupe_trailing_user_message(
-        _get_conversation_history_messages(access_token, project_id, "overview", spec_id, limit=8),
+        _get_conversation_history_messages(project_id, "overview", spec_id, limit=8),
         message,
     )
     messages = [
@@ -522,9 +518,11 @@ def run_overview_chat_agent(
     ]
 
     try:
-        res = resolved_model.invoke(messages)
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Overview", user_prompt, res)
-        content_text = extract_response_text(res)
+        model_response = resolved_model.invoke(messages)
+        _log_chat_token_usage(
+            project_id, user_id, provider, model_name, "Overview", user_prompt, model_response
+        )
+        content_text = extract_response_text(model_response)
 
         parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
         if parsed:
@@ -540,7 +538,6 @@ def run_overview_chat_agent(
                     from app.modules.agents.propagation import propagate_cascade_sync
                     impacts = propagate_cascade_sync(
                         model=resolved_model,
-                        access_token=access_token,
                         project_id=project_id,
                         source_doc_key="overview",
                         source_spec_id=spec_id,
@@ -552,7 +549,6 @@ def run_overview_chat_agent(
                             "user_id": user_id,
                             "provider": provider,
                             "model": model_name,
-                            "access_token": access_token,
                         },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
@@ -575,7 +571,6 @@ def run_overview_chat_agent(
 def run_requirements_chat_agent(
     project_id: str,
     user_id: str,
-    access_token: str,
     api_key: str,
     provider: str,
     model_name: str,
@@ -585,13 +580,13 @@ def run_requirements_chat_agent(
 ) -> dict:
     """Execute the requirements conversational chat assistant to analyze user requests and produce proposals."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    current_doc = (current_content and current_content.strip()) or _read_requirements_from_db(access_token, project_id, spec_id) or ""
-    brief_content = _read_brief_from_db(access_token, project_id) or ""
-    roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
-    specs_list = _read_specs_from_db(access_token, project_id) or []
-    spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
-    overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
-    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    current_doc = (current_content and current_content.strip()) or _read_requirements_from_db(project_id, spec_id) or ""
+    brief_content = _read_brief_from_db(project_id) or ""
+    roadmap_content = _read_roadmap_from_db(project_id) or ""
+    specs_list = _read_specs_from_db(project_id) or []
+    spec_info = _read_spec_info_from_db(project_id, spec_id) or {}
+    overview_content = _read_overview_from_db(project_id, spec_id) or ""
+    proj_info = _read_project_info_from_db(project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
     resolved_model = project_document_model(
         resolved_model, project_id, 'requirements', language=proj_info.get("content_language", "es")
@@ -620,7 +615,7 @@ def run_requirements_chat_agent(
     )
 
     history_msgs = dedupe_trailing_user_message(
-        _get_conversation_history_messages(access_token, project_id, "requirements", spec_id, limit=8),
+        _get_conversation_history_messages(project_id, "requirements", spec_id, limit=8),
         message,
     )
     messages = [
@@ -630,9 +625,11 @@ def run_requirements_chat_agent(
     ]
 
     try:
-        res = resolved_model.invoke(messages)
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Requirements", user_prompt, res)
-        content_text = extract_response_text(res)
+        model_response = resolved_model.invoke(messages)
+        _log_chat_token_usage(
+            project_id, user_id, provider, model_name, "Requirements", user_prompt, model_response
+        )
+        content_text = extract_response_text(model_response)
 
         parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
         if parsed:
@@ -648,7 +645,6 @@ def run_requirements_chat_agent(
                     from app.modules.agents.propagation import propagate_cascade_sync
                     impacts = propagate_cascade_sync(
                         model=resolved_model,
-                        access_token=access_token,
                         project_id=project_id,
                         source_doc_key="requirements",
                         source_spec_id=spec_id,
@@ -660,7 +656,6 @@ def run_requirements_chat_agent(
                             "user_id": user_id,
                             "provider": provider,
                             "model": model_name,
-                            "access_token": access_token,
                         },
                     )
                     parsed["downstream_impacts"] = [imp.model_dump() for imp in impacts]
@@ -683,7 +678,6 @@ def run_requirements_chat_agent(
 def run_design_chat_agent(
     project_id: str,
     user_id: str,
-    access_token: str,
     api_key: str,
     provider: str,
     model_name: str,
@@ -693,16 +687,16 @@ def run_design_chat_agent(
 ) -> dict:
     """Execute the design conversational chat assistant to analyze user requests and produce proposals."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    current_doc = (current_content and current_content.strip()) or _read_design_from_db(access_token, project_id, spec_id) or ""
-    brief_content = _read_brief_from_db(access_token, project_id) or ""
-    roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
-    specs_list = _read_specs_from_db(access_token, project_id) or []
-    spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
-    overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
-    requirements_content = _read_requirements_from_db(access_token, project_id, spec_id) or ""
+    current_doc = (current_content and current_content.strip()) or _read_design_from_db(project_id, spec_id) or ""
+    brief_content = _read_brief_from_db(project_id) or ""
+    roadmap_content = _read_roadmap_from_db(project_id) or ""
+    specs_list = _read_specs_from_db(project_id) or []
+    spec_info = _read_spec_info_from_db(project_id, spec_id) or {}
+    overview_content = _read_overview_from_db(project_id, spec_id) or ""
+    requirements_content = _read_requirements_from_db(project_id, spec_id) or ""
     steering_content = _read_document(project_id, "steering", None) or DEFAULT_STEERING
 
-    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_info = _read_project_info_from_db(project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
     spec_name = spec_info.get("name", "Módulo Actual")
 
@@ -732,7 +726,7 @@ def run_design_chat_agent(
     )
 
     history_msgs = dedupe_trailing_user_message(
-        _get_conversation_history_messages(access_token, project_id, "design", spec_id, limit=8),
+        _get_conversation_history_messages(project_id, "design", spec_id, limit=8),
         message,
     )
     messages = [
@@ -742,9 +736,11 @@ def run_design_chat_agent(
     ]
 
     try:
-        res = resolved_model.invoke(messages)
-        _log_chat_token_usage(project_id, user_id, access_token, provider, model_name, "Design", user_prompt, res)
-        content_text = extract_response_text(res)
+        model_response = resolved_model.invoke(messages)
+        _log_chat_token_usage(
+            project_id, user_id, provider, model_name, "Design", user_prompt, model_response
+        )
+        content_text = extract_response_text(model_response)
 
         parsed = normalize_parsed_chat_result(parse_llm_json(content_text))
         if parsed:
@@ -771,7 +767,6 @@ async def stream_chat_agent(
     doc_key: str,
     project_id: str,
     user_id: str,
-    access_token: str,
     api_key: str,
     provider: str,
     model_name: str,
@@ -781,45 +776,49 @@ async def stream_chat_agent(
 ):
     """Async generator for streaming chat agent responses with real-time SSE chunks and multi-turn history."""
     resolved_model = _resolve_model(provider, model_name, api_key)
-    raw_doc_key = "brief" if doc_key in ("brief", "discovery", "") else doc_key
+    normalized_doc_key = "brief" if doc_key in ("brief", "discovery", "") else doc_key
     spec_info: dict = {}
 
-    if raw_doc_key == "specs":
+    if normalized_doc_key == "specs":
         if current_content and current_content.strip() and "###" in current_content:
             current_doc = current_content.strip()
         else:
-            specs_list = _read_specs_from_db(access_token, project_id)
+            specs_list = _read_specs_from_db(project_id)
             if specs_list:
                 lines = ["# Especificaciones del Producto\n\n## Módulos Identificados\n"]
-                for idx, s in enumerate(specs_list, start=1):
-                    deps_raw = s.get("dependencies", "Ninguna")
+                for idx, spec_item in enumerate(specs_list, start=1):
+                    deps_raw = spec_item.get("dependencies", "Ninguna")
                     deps_str = ", ".join(deps_raw) if isinstance(deps_raw, list) else str(deps_raw or "Ninguna")
-                    lines.append(f"### {idx}. {s.get('name', '')}\n- **Descripción:** {s.get('description', '')}\n- **Dependencias:** {deps_str}\n")
+                    lines.append(
+                        f"### {idx}. {spec_item.get('name', '')}\n"
+                        f"- **Descripción:** {spec_item.get('description', '')}\n"
+                        f"- **Dependencias:** {deps_str}\n"
+                    )
                 current_doc = "\n".join(lines)
             else:
                 current_doc = (current_content and current_content.strip()) or "# Especificaciones del Producto\n\nNo se han identificado módulos aún."
         system_prompt = _load_specs_chat_system()
-        brief_content = _read_brief_from_db(access_token, project_id) or ""
-        roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
+        brief_content = _read_brief_from_db(project_id) or ""
+        roadmap_content = _read_roadmap_from_db(project_id) or ""
         brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable Aguas Arriba):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
         roadmap_sec = f"ROADMAP MAESTRO DEL PROYECTO (Fuente de Verdad de Módulos y Arquitectura - Inmutable Aguas Arriba):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
         upstream_context = f"{brief_sec}{roadmap_sec}"
         doc_label = "Especificaciones y Módulos"
 
-    elif raw_doc_key == "roadmap":
-        current_doc = (current_content and current_content.strip()) or _read_roadmap_from_db(access_token, project_id) or ""
+    elif normalized_doc_key == "roadmap":
+        current_doc = (current_content and current_content.strip()) or _read_roadmap_from_db(project_id) or ""
         system_prompt = _load_roadmap_chat_system()
-        brief_content = _read_brief_from_db(access_token, project_id) or ""
+        brief_content = _read_brief_from_db(project_id) or ""
         upstream_context = f"DISCOVERY BRIEF DE NOCIÓN DEL PROYECTO (Fuente de Verdad de solo lectura):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
         doc_label = "Roadmap"
 
-    elif raw_doc_key == "overview":
-        current_doc = (current_content and current_content.strip()) or _read_overview_from_db(access_token, project_id, spec_id) or ""
+    elif normalized_doc_key == "overview":
+        current_doc = (current_content and current_content.strip()) or _read_overview_from_db(project_id, spec_id) or ""
         system_prompt = _load_overview_chat_system()
-        brief_content = _read_brief_from_db(access_token, project_id) or ""
-        roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
-        specs_list = _read_specs_from_db(access_token, project_id) or []
-        spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
+        brief_content = _read_brief_from_db(project_id) or ""
+        roadmap_content = _read_roadmap_from_db(project_id) or ""
+        specs_list = _read_specs_from_db(project_id) or []
+        spec_info = _read_spec_info_from_db(project_id, spec_id) or {}
         spec_name = spec_info.get("name", "Módulo Actual")
 
         brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
@@ -829,14 +828,14 @@ async def stream_chat_agent(
         upstream_context = f"{brief_sec}{roadmap_sec}{specs_sec}{spec_info_sec}"
         doc_label = f"Overview ({spec_name})"
 
-    elif raw_doc_key == "requirements":
-        current_doc = (current_content and current_content.strip()) or _read_requirements_from_db(access_token, project_id, spec_id) or ""
+    elif normalized_doc_key == "requirements":
+        current_doc = (current_content and current_content.strip()) or _read_requirements_from_db(project_id, spec_id) or ""
         system_prompt = _load_requirements_chat_system()
-        brief_content = _read_brief_from_db(access_token, project_id) or ""
-        roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
-        specs_list = _read_specs_from_db(access_token, project_id) or []
-        spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
-        overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
+        brief_content = _read_brief_from_db(project_id) or ""
+        roadmap_content = _read_roadmap_from_db(project_id) or ""
+        specs_list = _read_specs_from_db(project_id) or []
+        spec_info = _read_spec_info_from_db(project_id, spec_id) or {}
+        overview_content = _read_overview_from_db(project_id, spec_id) or ""
         spec_name = spec_info.get("name", "Módulo Actual")
 
         brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
@@ -847,15 +846,15 @@ async def stream_chat_agent(
         upstream_context = f"{brief_sec}{roadmap_sec}{specs_sec}{spec_info_sec}{overview_sec}"
         doc_label = f"Requisitos ({spec_name})"
 
-    elif raw_doc_key == "design":
-        current_doc = (current_content and current_content.strip()) or _read_design_from_db(access_token, project_id, spec_id) or ""
+    elif normalized_doc_key == "design":
+        current_doc = (current_content and current_content.strip()) or _read_design_from_db(project_id, spec_id) or ""
         system_prompt = _load_design_chat_system()
-        brief_content = _read_brief_from_db(access_token, project_id) or ""
-        roadmap_content = _read_roadmap_from_db(access_token, project_id) or ""
-        specs_list = _read_specs_from_db(access_token, project_id) or []
-        spec_info = _read_spec_info_from_db(access_token, project_id, spec_id) or {}
-        overview_content = _read_overview_from_db(access_token, project_id, spec_id) or ""
-        requirements_content = _read_requirements_from_db(access_token, project_id, spec_id) or ""
+        brief_content = _read_brief_from_db(project_id) or ""
+        roadmap_content = _read_roadmap_from_db(project_id) or ""
+        specs_list = _read_specs_from_db(project_id) or []
+        spec_info = _read_spec_info_from_db(project_id, spec_id) or {}
+        overview_content = _read_overview_from_db(project_id, spec_id) or ""
+        requirements_content = _read_requirements_from_db(project_id, spec_id) or ""
         steering_content = _read_document(project_id, "steering", None) or DEFAULT_STEERING
         spec_name = spec_info.get("name", "Módulo Actual")
 
@@ -869,8 +868,8 @@ async def stream_chat_agent(
         upstream_context = f"{brief_sec}{roadmap_sec}{specs_sec}{spec_info_sec}{overview_sec}{reqs_sec}{steering_sec}"
         doc_label = f"Diseño ({spec_name})"
 
-    elif raw_doc_key == "brief":
-        current_doc = (current_content and current_content.strip()) or _read_brief_from_db(access_token, project_id) or ""
+    elif normalized_doc_key == "brief":
+        current_doc = (current_content and current_content.strip()) or _read_brief_from_db(project_id) or ""
         system_prompt = _load_discovery_chat_system()
         upstream_context = ""
         doc_label = "Discovery Brief"
@@ -882,10 +881,10 @@ async def stream_chat_agent(
         }
         return
 
-    proj_info = _read_project_info_from_db(access_token, project_id) or {}
+    proj_info = _read_project_info_from_db(project_id) or {}
     proj_name = proj_info.get("name", "Proyecto")
     resolved_model = project_document_model(
-        resolved_model, project_id, raw_doc_key, language=proj_info.get("content_language", "es")
+        resolved_model, project_id, normalized_doc_key, language=proj_info.get("content_language", "es")
     )
 
     user_prompt = (
@@ -897,7 +896,7 @@ async def stream_chat_agent(
     )
 
     history_msgs = dedupe_trailing_user_message(
-        _get_conversation_history_messages(access_token, project_id, raw_doc_key, spec_id, limit=8),
+        _get_conversation_history_messages(project_id, normalized_doc_key, spec_id, limit=8),
         message,
     )
     messages = [
@@ -911,17 +910,16 @@ async def stream_chat_agent(
     logged_proposal_started = False
     logged_changes_started = False
 
-    yield {"event": "log", "data": progress_message("analysis", phase=raw_doc_key, model=model_name)}
+    yield {"event": "log", "data": progress_message("analysis", phase=normalized_doc_key, model=model_name)}
 
     token_tracker = TokenUsageLoggerCallback(
         project_id=project_id,
         user_id=user_id,
         feature="chat_assistant",
-        stage=raw_doc_key,
+        stage=normalized_doc_key,
         agent_role="Chat Assistant",
         provider=provider,
         model=model_name,
-        access_token=access_token,
     )
 
     try:
@@ -997,20 +995,20 @@ async def stream_chat_agent(
             raw_changes = parsed_result["proposal"].get("changes", [])
             if isinstance(raw_changes, list):
                 parsed_result["proposal"]["changes"] = _consolidate_changes(raw_changes)
-            parsed_result["proposal"]["doc_key"] = raw_doc_key
+            parsed_result["proposal"]["doc_key"] = normalized_doc_key
             parsed_result["proposal"]["original_content"] = current_doc
             if spec_id:
                 parsed_result["proposal"]["spec_id"] = spec_id
                 if spec_info and spec_info.get("name"):
                     parsed_result["proposal"]["spec_name"] = spec_info.get("name")
 
-            if raw_doc_key == "brief":
-                p_content = parsed_result["proposal"].get("proposed_content", "")
-                if p_content:
-                    parsed_result["proposal"]["proposed_content"] = sanitize_brief_content(p_content)
+            if normalized_doc_key == "brief":
+                proposed_content = parsed_result["proposal"].get("proposed_content", "")
+                if proposed_content:
+                    parsed_result["proposal"]["proposed_content"] = sanitize_brief_content(proposed_content)
 
             # Downstream cascade propagation across all phases & subphases
-            if raw_doc_key in ("brief", "discovery", "roadmap", "specs", "overview", "requirements"):
+            if normalized_doc_key in ("brief", "discovery", "roadmap", "specs", "overview", "requirements"):
                 try:
                     from app.modules.agents.propagation import propagate_cascade
                     log_queue = asyncio.Queue()
@@ -1021,9 +1019,8 @@ async def stream_chat_agent(
                     cascade_task = asyncio.create_task(
                         propagate_cascade(
                             model=resolved_model,
-                            access_token=access_token,
                             project_id=project_id,
-                            source_doc_key=raw_doc_key,
+                            source_doc_key=normalized_doc_key,
                             source_spec_id=spec_id,
                             source_original_content=current_doc,
                             source_proposed_content=parsed_result["proposal"].get("proposed_content", ""),
@@ -1033,7 +1030,6 @@ async def stream_chat_agent(
                                 "user_id": user_id,
                                 "provider": provider,
                                 "model": model_name,
-                                "access_token": access_token,
                             },
                             on_progress=on_progress_sync,
                         )
@@ -1052,14 +1048,14 @@ async def stream_chat_agent(
                             yield {"event": "log", "data": log_msg}
 
                         impacts = await cascade_task
-                        parsed_result["downstream_impacts"] = [i.model_dump() for i in impacts]
+                        parsed_result["downstream_impacts"] = [impact.model_dump() for impact in impacts]
                     finally:
                         if not cascade_task.done():
                             cascade_task.cancel()
                             with contextlib.suppress(asyncio.CancelledError, Exception):
                                 await cascade_task
-                except Exception as p_err:
-                    logger.error("[stream_chat_agent] Propagation error: %s", p_err)
+                except Exception as propagation_error:
+                    logger.error("[stream_chat_agent] Propagation error: %s", propagation_error)
                     yield {"event": "log", "data": progress_message("propagationWarning")}
 
     yield {"event": "log", "data": progress_message("save")}
@@ -1072,13 +1068,12 @@ async def stream_chat_agent(
         proposal_data = {"architecture_alert": parsed_result.get("architecture_alert")}
 
     saved_msg = save_chat_message_to_db(
-        access_token=access_token,
         user_id=user_id,
         project_id=project_id,
-        doc_key=raw_doc_key,
+        doc_key=normalized_doc_key,
         spec_id=spec_id,
         role="agent",
-        agent_name=f"Asistente de {raw_doc_key.capitalize()}",
+        agent_name=f"Asistente de {normalized_doc_key.capitalize()}",
         message_text=parsed_result.get("reply_text", ""),
         proposal_json=proposal_data,
     )

@@ -98,8 +98,8 @@ def reconcile_specs(
         not rows
         or len(rows) > 200
         or any(
-            not isinstance(r, dict) or not isinstance(r.get("name"), str) or not r["name"].strip()
-            for r in rows
+            not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip()
+            for row in rows
         )
     ):
         raise HTTPException(422, detail="specs_document_invalid")
@@ -107,7 +107,7 @@ def reconcile_specs(
         session.scalars(select(Spec).where(Spec.project_id == project.id).order_by(Spec.position))
     )
     aliases: dict[str, Spec] = {}
-    by_id = {str(s.id): s for s in existing}
+    by_id = {str(existing_spec.id): existing_spec for existing_spec in existing}
     for spec in existing:
         for name in [spec.name, *(spec.localized_names or {}).values()]:
             aliases[_key(name)] = spec
@@ -158,7 +158,7 @@ def reconcile_specs(
                     remaining = re.sub(r"(?<!\w)" + re.escape(label) + r"(?!\w)", "", remaining)
             if re.sub(r"[\s,;.\[\]()]+|\b(?:and|y)\b", "", remaining):
                 raise HTTPException(422, detail="specs_dependencies_invalid")
-        if spec.id in deps or any(d not in processed for d in deps):
+        if spec.id in deps or any(dep_id not in processed for dep_id in deps):
             raise HTTPException(422, detail="specs_dependencies_invalid")
         graph[spec.id] = deps
 
@@ -185,7 +185,7 @@ def reconcile_specs(
     result = []
     ordered_ids: set[uuid.UUID] = set()
     while pending:
-        spec = next(s for s in pending if graph[s.id] <= ordered_ids)
+        spec = next(candidate for candidate in pending if graph[candidate.id] <= ordered_ids)
         spec.position = len(result)
         result.append(spec)
         ordered_ids.add(spec.id)

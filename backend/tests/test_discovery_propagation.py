@@ -46,7 +46,6 @@ class TestDiscoveryPropagation(unittest.TestCase):
         mock_session.execute.return_value = mock_exec
 
         artifacts = fetch_downstream_generated_artifacts(
-            access_token="fake_token",
             project_id="00000000-0000-0000-0000-000000000001",
             source_doc_key="brief",
         )

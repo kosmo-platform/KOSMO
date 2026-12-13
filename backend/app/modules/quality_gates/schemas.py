@@ -166,7 +166,7 @@ class AnalysisFinding(BaseModel):
 
             raw_locs = data.get("locations", [])
             if isinstance(raw_locs, list):
-                data["locations"] = [str(x) for x in raw_locs if x]
+                data["locations"] = [str(location) for location in raw_locs if location]
             elif isinstance(raw_locs, str) and raw_locs:
                 data["locations"] = [raw_locs]
             else:

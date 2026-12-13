@@ -49,11 +49,11 @@ class SlidingWindowLimiter:
 
     def _prune_inactive_keys_locked(self, now: float) -> None:
         keys_to_delete = [
-            k for k, ts_list in self._history.items()
-            if not any(t > now - 3600 for t in ts_list)
+            bucket_key for bucket_key, timestamps in self._history.items()
+            if not any(timestamp > now - 3600 for timestamp in timestamps)
         ]
-        for k in keys_to_delete:
-            self._history.pop(k, None)
+        for bucket_key in keys_to_delete:
+            self._history.pop(bucket_key, None)
 
 
 limiter_storage = SlidingWindowLimiter()
@@ -140,7 +140,7 @@ def rate_limit(rate: str, *, authenticated: bool = True):
         def login(payload: LoginRequest):
             ...
     """
-    max_req, window_sec = _parse_rate_limit(rate)
+    max_requests, window_seconds = _parse_rate_limit(rate)
 
     def decorator(func: Callable[..., Any]):
         @functools.wraps(func)
@@ -153,9 +153,9 @@ def rate_limit(rate: str, *, authenticated: bool = True):
                         request = arg
                         break
             if request:
-                ident = get_client_identifier(request, authenticated=authenticated)
-                key = f"{func.__name__}:{ident}"
-                allowed, retry_after = limiter_storage.is_allowed(key, max_req, window_sec)
+                identifier = get_client_identifier(request, authenticated=authenticated)
+                key = f"{func.__name__}:{identifier}"
+                allowed, retry_after = limiter_storage.is_allowed(key, max_requests, window_seconds)
                 if not allowed:
                     raise HTTPException(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -173,9 +173,9 @@ def rate_limit(rate: str, *, authenticated: bool = True):
                         request = arg
                         break
             if request:
-                ident = get_client_identifier(request, authenticated=authenticated)
-                key = f"{func.__name__}:{ident}"
-                allowed, retry_after = limiter_storage.is_allowed(key, max_req, window_sec)
+                identifier = get_client_identifier(request, authenticated=authenticated)
+                key = f"{func.__name__}:{identifier}"
+                allowed, retry_after = limiter_storage.is_allowed(key, max_requests, window_seconds)
                 if not allowed:
                     raise HTTPException(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,

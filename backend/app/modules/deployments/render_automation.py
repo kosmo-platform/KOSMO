@@ -19,7 +19,11 @@ from app.modules.codegen.templates import (
     render_yaml_for,
 )
 from app.modules.deployments.models import Deployment
-from app.modules.deployments.render_client import RenderClient, RenderError, render_id
+from app.modules.deployments.render_client import (
+    RenderClient,
+    RenderError,
+    validate_render_id,
+)
 from app.modules.deployments.schemas import STATUS_AWAITING_BLUEPRINT, DeploymentStatus
 from app.modules.deployments.service import (
     build_expected_render_urls,
@@ -123,13 +127,16 @@ def _github_tip(repo: str, branch: str, token: str | None) -> str | None:
 
 
 def _deployment_warning(services: dict[str, dict]) -> str | None:
-    if any(s.get("autoDeployTrigger") == "off" or s.get("autoDeploy") in (False, "no") for s in services.values()):
+    if any(
+        service.get("autoDeployTrigger") == "off" or service.get("autoDeploy") in (False, "no")
+        for service in services.values()
+    ):
         return "render_autodeploy_off"
     for service in services.values():
         filters = service.get("buildFilter") or {}
         if (service.get("rootDir") or "").strip("./") or filters.get("paths") or filters.get("ignoredPaths"):
             return "render_autodeploy_filtered"
-    if any(s.get("autoDeployTrigger") == "checksPass" for s in services.values()):
+    if any(service.get("autoDeployTrigger") == "checksPass" for service in services.values()):
         return "render_autodeploy_checks"
     return None
 
@@ -144,7 +151,7 @@ def _service_deployment_status(
     ):
         state.status, state.error = "failed", "render_service_branch_mismatch"
         return state
-    if any(s.get("suspended") == "suspended" for s in services.values()):
+    if any(service.get("suspended") == "suspended" for service in services.values()):
         state.status, state.error = "failed", "render_service_suspended"
         return state
 
@@ -181,7 +188,7 @@ def _service_deployment_status(
 
 
 def _render_status(client: RenderClient, binding: dict[str, str], github_token: str | None = None) -> DeploymentStatus:
-    blueprint_id = render_id(binding["id"], "exs")
+    blueprint_id = validate_render_id(binding["id"], "exs")
     state = DeploymentStatus(
         provider=PROVIDER, status="deploying",
         dashboard_url=_dashboard_url(binding),
@@ -239,7 +246,7 @@ class RenderAutomation:
             if project is None:
                 raise RenderError("project_not_found", 404)
             repo = (project.github_repo_name or "").strip()
-            if not _REPO.fullmatch(repo) or repo.split("/")[-1] in {".", ".."}:
+            if not _REPOSITORY_SLUG_RE.fullmatch(repo) or repo.split("/")[-1] in {".", ".."}:
                 raise RenderError("render_repo_required", 409)
             branch = project.github_branch or "main"
             slug = build_render_subdomain_prefix(repo.split("/")[-1], str(project.id))
@@ -252,15 +259,15 @@ class RenderAutomation:
             if row and row.status == "live" and not row.render_blueprint:
                 raise RenderError("render_manual_existing", 409)
             if row and row.render_blueprint:
-                if any(row.render_blueprint.get(k) != v for k, v in binding.items()):
+                if any(row.render_blueprint.get(field) != expected_value for field, expected_value in binding.items()):
                     if row.status == "live":
                         raise RenderError("render_blueprint_mismatch", 409)
                 else:
                     binding = dict(row.render_blueprint)
             if "id" in binding:
                 try:
-                    existing_bp = client.blueprint(render_id(binding["id"], "exs"))
-                    if not _matches_binding(existing_bp, binding):
+                    existing_blueprint = client.blueprint(validate_render_id(binding["id"], "exs"))
+                    if not _matches_binding(existing_blueprint, binding):
                         raise RenderError("render_blueprint_mismatch", 409)
                 except RenderError as exc:
                     if exc.code == "render_not_available":
@@ -274,7 +281,7 @@ class RenderAutomation:
                 if not blueprint_id:
                     _ensure_automatic_file(repo, branch, slug, project_id, github_token)
                     result = client.create(workspace, binding["name"], binding["repo"], branch, AUTOMATIC_RENDER_BLUEPRINT)
-                    blueprint_id = render_id(result.get("blueprint", {}).get("id"), "exs")
+                    blueprint_id = validate_render_id(result.get("blueprint", {}).get("id"), "exs")
                 binding["id"] = blueprint_id
                 if row is None:
                     row = Deployment(project_id=project.id)
@@ -356,7 +363,10 @@ class RenderAutomation:
         if len(matches) != len(services_by_type):
             raise RenderError("render_conflict", 409)
 
-        dashboard = next((s.get("dashboardUrl") for s in services_by_type.values() if s.get("dashboardUrl")), None)
+        dashboard = next(
+            (service.get("dashboardUrl") for service in services_by_type.values() if service.get("dashboardUrl")),
+            None,
+        )
         state = DeploymentStatus(
             provider=TRACKED_PROVIDER, status="deploying",
             dashboard_url=dashboard if isinstance(dashboard, str) and dashboard.startswith(

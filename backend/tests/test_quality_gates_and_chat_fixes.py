@@ -135,7 +135,9 @@ def test_clarify_ignores_thinking_blocks_and_fails_cleanly_on_invalid_json(monke
     monkeypatch.setattr(
         clarify_service,
         "build_quality_gates_context",
-        lambda _tok, pid, dk, sid: QualityGatesContext(project_id=pid, doc_key=dk, spec_id=sid, discovery="# Brief\nSistema de citas."),
+        lambda pid, dk, sid: QualityGatesContext(
+            project_id=pid, doc_key=dk, spec_id=sid, discovery="# Brief\nSistema de citas."
+        ),
     )
 
     valid_payload = json.dumps(
@@ -165,7 +167,7 @@ def test_clarify_ignores_thinking_blocks_and_fails_cleanly_on_invalid_json(monke
     )
 
     project_id = str(uuid.uuid4())
-    resp = clarify_service.handle_clarify_turn("tok", "user-1", project_id, "discovery")
+    resp = clarify_service.handle_clarify_turn("user-1", project_id, "discovery")
     assert resp.status == "active"
     assert len(resp.questions) == 1
     assert resp.questions[0].question_id == "CLAR-001"
@@ -179,7 +181,7 @@ def test_clarify_ignores_thinking_blocks_and_fails_cleanly_on_invalid_json(monke
         lambda *_a, **_kw: _make_fake_model("Lo siento, no entendí el documento."),
     )
     with pytest.raises(HTTPException) as exc:
-        clarify_service.handle_clarify_turn("tok", "user-1", project_id, "discovery")
+        clarify_service.handle_clarify_turn("user-1", project_id, "discovery")
     assert exc.value.status_code == 502
     assert store2.clarify_sessions[0].status == "cancelled"
 
@@ -207,7 +209,7 @@ def test_analyze_handles_null_metrics_thinking_blocks_and_discovery_doc_key(monk
     monkeypatch.setattr(
         analyze_service,
         "build_quality_gates_context",
-        lambda _tok, pid, dk, sid: QualityGatesContext(
+        lambda pid, dk, sid: QualityGatesContext(
             project_id=pid,
             doc_key=dk,
             spec_id=sid,
@@ -223,7 +225,7 @@ def test_analyze_handles_null_metrics_thinking_blocks_and_discovery_doc_key(monk
         lambda *_a, **_kw: _make_fake_model("Texto libre sin JSON"),
     )
     with pytest.raises(HTTPException) as exc:
-        analyze_service.run_cross_artifact_analysis("tok", "user-1", project_id, "discovery")
+        analyze_service.run_cross_artifact_analysis("user-1", project_id, "discovery")
     assert exc.value.status_code == 502
 
     # Next verify thinking blocks + null metrics coerce safely and discovery -> brief matches in apply
@@ -269,7 +271,7 @@ def test_analyze_handles_null_metrics_thinking_blocks_and_discovery_doc_key(monk
         ),
     )
 
-    report = analyze_service.run_cross_artifact_analysis("tok", "user-1", project_id, "discovery")
+    report = analyze_service.run_cross_artifact_analysis("user-1", project_id, "discovery")
     assert report.metrics.requirements_count == 1
     assert report.metrics.tasks_count == 2  # parsed task count, NOT string length
     assert store.analysis_reports[0].doc_key == "brief"
@@ -283,7 +285,6 @@ def test_analyze_handles_null_metrics_thinking_blocks_and_discovery_doc_key(monk
         ),
     )
     updated = analyze_service.apply_analyze_remediations(
-        access_token="tok",
         project_id=project_id,
         report_id=report.id,
         doc_key="discovery",
@@ -316,7 +317,7 @@ def test_checklist_handles_thinking_blocks_and_discovery_doc_key(monkeypatch):
     monkeypatch.setattr(
         checklist_service,
         "build_quality_gates_context",
-        lambda _tok, pid, dk, sid: QualityGatesContext(
+        lambda pid, dk, sid: QualityGatesContext(
             project_id=pid,
             doc_key=dk,
             spec_id=sid,
@@ -349,9 +350,7 @@ def test_checklist_handles_thinking_blocks_and_discovery_doc_key(monkeypatch):
         ),
     )
 
-    chk = checklist_service.generate_phase_checklist(
-        "tok", "user-1", project_id, "discovery"
-    )
+    chk = checklist_service.generate_phase_checklist("user-1", project_id, "discovery")
     assert store.checklists[0].doc_key == "brief"
     assert len(chk.items) == 1
 
@@ -363,7 +362,6 @@ def test_checklist_handles_thinking_blocks_and_discovery_doc_key(monkeypatch):
         ),
     )
     remediated = checklist_service.apply_checklist_remediations(
-        access_token="tok",
         project_id=project_id,
         checklist_id=chk.id,
         doc_key="discovery",
@@ -426,7 +424,6 @@ def test_stream_chat_agent_filters_thinking_chunks(monkeypatch):
             doc_key="brief",
             project_id="p-1",
             user_id="u-1",
-            access_token="tok",
             api_key="ak",
             provider="anthropic",
             model_name="claude",

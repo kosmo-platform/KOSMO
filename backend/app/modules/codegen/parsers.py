@@ -65,8 +65,8 @@ def _as_float(value: Any) -> float:
         return 0.0
 
 
-def _extract_step_usage(parsed_event: dict, part: dict, props: dict) -> dict | None:
-    sources = (part, props, parsed_event)
+def _extract_step_usage(parsed_event: dict, part: dict, properties: dict) -> dict | None:
+    sources = (part, properties, parsed_event)
     tokens = next(
         (
             source["tokens"]
@@ -124,16 +124,16 @@ class OpenCodeEventParser:
         if not isinstance(parsed_event, dict):
             return
 
-        etype = parsed_event.get("type") or ""
+        event_type = parsed_event.get("type") or ""
         part = parsed_event.get("part") or {}
         if not isinstance(part, dict):
             part = {}
-        props = parsed_event.get("properties") or {}
-        if not isinstance(props, dict):
-            props = {}
+        properties = parsed_event.get("properties") or {}
+        if not isinstance(properties, dict):
+            properties = {}
 
         session_id = None
-        for source in (parsed_event, props, part):
+        for source in (parsed_event, properties, part):
             for key in ("sessionID", "session_id", "sessionId"):
                 candidate = source.get(key) if isinstance(source, dict) else None
                 if isinstance(candidate, str) and candidate.strip():
@@ -145,57 +145,57 @@ class OpenCodeEventParser:
             yield event("session", session_id=session_id)
 
         # ── Formato real de `run --format json` (v1.18) ────────────────────
-        if etype in ("tool_use", "tool", "tool_call") or part.get("type") == "tool":
+        if event_type in ("tool_use", "tool", "tool_call") or part.get("type") == "tool":
             yield from self._part_events(part)
             return
 
-        if etype == "text":
+        if event_type == "text":
             text = part.get("text")
             if isinstance(text, str) and text.strip():
                 yield event("text", text=redact_secrets(text.strip())[:MAX_TEXT])
             return
 
-        if etype in ("step_finish", "step-finish") or part.get("type") in (
+        if event_type in ("step_finish", "step-finish") or part.get("type") in (
             "step_finish",
             "step-finish",
         ):
-            usage = _extract_step_usage(parsed_event, part, props)
+            usage = _extract_step_usage(parsed_event, part, properties)
             if usage:
                 yield event("usage", **usage)
             return
 
-        if etype in ("step_start", "step-start") or part.get("type") in (
+        if event_type in ("step_start", "step-start") or part.get("type") in (
             "step_start",
             "step-start",
         ):
             return
 
         # ── Defensivo: otras superficies/versiones ─────────────────────────
-        if etype == "message.part.delta":
-            delta = props.get("delta")
+        if event_type == "message.part.delta":
+            delta = properties.get("delta")
             if isinstance(delta, str) and delta.strip():
                 yield event("text", text=redact_secrets(delta.strip())[:MAX_TEXT])
             return
 
-        if etype == "message.part.updated":
-            yield from self._part_events(props.get("part") or {})
+        if event_type == "message.part.updated":
+            yield from self._part_events(properties.get("part") or {})
             return
 
-        if etype == "message.updated":
-            info = props.get("info") or {}
+        if event_type == "message.updated":
+            info = properties.get("info") or {}
             if isinstance(info, dict):
                 for part_item in info.get("parts") or []:
                     yield from self._part_events(part_item)
             return
 
-        if etype == "session.diff":
-            yield event("file_written", path=_format_and_redact_text(props.get("path") or "diff"))
+        if event_type == "session.diff":
+            yield event("file_written", path=_format_and_redact_text(properties.get("path") or "diff"))
             return
 
-        if etype in ("error", "session.error"):
-            error_detail = parsed_event.get("error") if etype == "error" else props.get("error")
+        if event_type in ("error", "session.error"):
+            error_detail = parsed_event.get("error") if event_type == "error" else properties.get("error")
             if error_detail is None:
-                error_detail = props.get("error") or parsed_event.get("error") or {}
+                error_detail = properties.get("error") or parsed_event.get("error") or {}
             status_code = None
             if isinstance(error_detail, dict):
                 err_data = error_detail.get("data") if isinstance(error_detail.get("data"), dict) else {}
@@ -215,16 +215,21 @@ class OpenCodeEventParser:
             yield error_event("agent_error", _format_and_redact_text(message), **extra_payload)
             return
 
-        if etype == "session.status":
-            detail = props.get("title") or props.get("key") or props.get("status") or ""
+        if event_type == "session.status":
+            detail = properties.get("title") or properties.get("key") or properties.get("status") or ""
             if detail:
                 yield status_event("running", _format_and_redact_text(detail)[:200])
             return
 
-        if etype == "tool.execute":
-            tool = props.get("tool") or props.get("name") or props.get("command") or ""
+        if event_type == "tool.execute":
+            tool = properties.get("tool") or properties.get("name") or properties.get("command") or ""
             if tool:
-                yield event("tool_call", tool=_format_and_redact_text(tool), args=_redact_args(props.get("args") or {}), output="")
+                yield event(
+                    "tool_call",
+                    tool=_format_and_redact_text(tool),
+                    args=_redact_args(properties.get("args") or {}),
+                    output="",
+                )
             return
 
         # Otros tipos (session.idle, etc.): ignorar (tolerancia).
@@ -233,15 +238,15 @@ class OpenCodeEventParser:
     def _part_events(part: Any) -> Iterator[CodegenEvent]:
         if not isinstance(part, dict):
             return
-        ptype = part.get("type")
+        part_type = part.get("type")
 
-        if ptype == "text":
+        if part_type == "text":
             text = part.get("text")
             if isinstance(text, str) and text.strip():
                 yield event("text", text=redact_secrets(text.strip())[:MAX_TEXT])
             return
 
-        if ptype == "tool":
+        if part_type == "tool":
             state = part.get("state") or {}
             if not isinstance(state, dict):
                 state = {}
@@ -268,7 +273,7 @@ class OpenCodeEventParser:
                     yield event("file_written", path=str(path))
             return
 
-        if ptype in ("step_finish", "step-finish"):
+        if part_type in ("step_finish", "step-finish"):
             usage = _extract_step_usage({}, part, {})
             if usage:
                 yield event("usage", **usage)

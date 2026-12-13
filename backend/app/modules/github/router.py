@@ -28,13 +28,13 @@ service = GitHubService()
 @router.get("/status", response_model=GitHubStatusResponse)
 @rate_limit("60/minute")
 def get_github_status(request: Request, current_user: CurrentUser = Depends(get_current_user)):
-    return service.get_status(current_user.access_token, current_user.id)
+    return service.get_status(current_user.id)
 
 
 @router.get("/repos", response_model=list[GitRepoInfo])
 @rate_limit("30/minute")
 def list_github_repos(request: Request, current_user: CurrentUser = Depends(get_current_user)):
-    return service.list_repos(current_user.access_token, current_user.id)
+    return service.list_repos(current_user.id)
 
 
 @router.post("/repos", response_model=GitRepoInfo)
@@ -46,7 +46,6 @@ def create_github_repo(
 ):
     """Create a public repository for the connected GitHub account."""
     return service.create_repo(
-        current_user.access_token,
         current_user.id,
         payload.name,
         payload.description,
@@ -60,7 +59,7 @@ def push_to_github(
     payload: GitPushRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    return service.push_files(current_user.access_token, current_user.id, payload)
+    return service.push_files(current_user.id, payload)
 
 
 @router.get("/commits")
@@ -71,7 +70,7 @@ def list_commits(
     branch: str = "main",
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    return service.list_commits(current_user.access_token, current_user.id, repo_name, branch)
+    return service.list_commits(current_user.id, repo_name, branch)
 
 
 @router.post("/pull")
@@ -81,9 +80,7 @@ def pull_from_github(
     payload: GitPullRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    return service.pull_files(
-        current_user.access_token, current_user.id, payload.repo_name, payload.branch
-    )
+    return service.pull_files(current_user.id, payload.repo_name, payload.branch)
 
 
 @router.get("/projects/{project_id}/specs/files", response_model=list[GitFile])
@@ -111,7 +108,6 @@ def push_project_specs_to_github(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     return service.push_project_specs(
-        current_user.access_token,
         current_user.id,
         project,
         payload.message,
@@ -127,7 +123,7 @@ def pull_project_specs_from_github(
     project: Project = Depends(get_authorized_project),
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    return service.pull_project_specs(current_user.access_token, current_user.id, project)
+    return service.pull_project_specs(current_user.id, project)
 
 
 # OAuth Device Flow: no client secret, callback or browser token exchange.
@@ -144,9 +140,7 @@ def poll_device_flow(
     payload: GitHubDevicePollRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    return service.device_flow.poll(
-        current_user.access_token, current_user.id, payload.authorization_id
-    )
+    return service.device_flow.poll(current_user.id, payload.authorization_id)
 
 
 @router.post("/oauth/device/cancel", status_code=204)
@@ -163,5 +157,5 @@ def cancel_device_flow(
 @router.delete("/disconnect", response_model=GitHubDisconnectResponse)
 @rate_limit("15/minute")
 def disconnect_github(request: Request, current_user: CurrentUser = Depends(get_current_user)):
-    service.disconnect(current_user.access_token, current_user.id)
+    service.disconnect(current_user.id)
     return GitHubDisconnectResponse(status="disconnected")

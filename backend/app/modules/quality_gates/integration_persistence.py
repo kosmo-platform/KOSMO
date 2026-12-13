@@ -18,10 +18,9 @@ from app.modules.quality_gates.utils import clean_integrated_document
 
 def invoke_document_integration_llm(
     *,
-    access_token: str,
     user_id: str,
     project_id: str,
-    raw_doc_key: str,
+    phase_or_document_key: str,
     normalized_doc_key: str,
     content_language: str,
     provider: str,
@@ -43,7 +42,7 @@ def invoke_document_integration_llm(
         resolved_model = wrap_model_for_language_fn(
             resolve_model_fn(provider, model_name, api_key),
             project_id,
-            raw_doc_key,
+            phase_or_document_key,
             language=content_language,
         )
         model_response = resolved_model.invoke(
@@ -58,7 +57,6 @@ def invoke_document_integration_llm(
                 log_token_usage_fn(
                     project_id=project_id,
                     user_id=user_id,
-                    access_token=access_token,
                     provider=provider,
                     model_name=model_name,
                     stage=telemetry_stage,
@@ -70,7 +68,6 @@ def invoke_document_integration_llm(
                 log_token_usage_fn(
                     project_id,
                     user_id,
-                    access_token,
                     provider,
                     model_name,
                     telemetry_stage,

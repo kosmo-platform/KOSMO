@@ -220,7 +220,6 @@ def parse_llm_json(content_text: str) -> dict | None:
 def _log_chat_token_usage(
     project_id: str,
     user_id: str,
-    access_token: str,
     provider: str,
     model_name: str,
     stage: str,
@@ -258,14 +257,12 @@ def _log_chat_token_usage(
             model=model_name,
             input_tokens=in_tokens,
             output_tokens=out_tokens,
-            access_token=access_token,
         )
     except Exception as error:
         logger.warning("[_log_chat_token_usage] Failed to log chat tokens: %s", error)
 
 
 def _get_conversation_history_messages(
-    access_token: str,
     project_id: str,
     doc_key: str,
     spec_id: str | None = None,
@@ -287,11 +284,11 @@ def _get_conversation_history_messages(
             rows = list(session.execute(stmt).scalars().all())
             rows.reverse()
             langchain_msgs = []
-            for r in rows:
-                if r.role == "user":
-                    langchain_msgs.append(HumanMessage(content=r.message_text or ""))
-                elif r.role in ("assistant", "agent"):
-                    langchain_msgs.append(AIMessage(content=r.message_text or ""))
+            for message_row in rows:
+                if message_row.role == "user":
+                    langchain_msgs.append(HumanMessage(content=message_row.message_text or ""))
+                elif message_row.role in ("assistant", "agent"):
+                    langchain_msgs.append(AIMessage(content=message_row.message_text or ""))
             return langchain_msgs
     except Exception as error:
         logger.warning("[_get_conversation_history_messages] Error reading history: %s", error)
@@ -326,10 +323,10 @@ def _format_specs_summary(specs_list: list[dict]) -> str:
     if not specs_list:
         return ""
     lines = ["LISTA DE MÓDULOS (SPECS) DEL PROYECTO:"]
-    for s in specs_list:
-        deps = s.get("dependencies", [])
+    for spec_item in specs_list:
+        deps = spec_item.get("dependencies", [])
         deps_str = ", ".join(deps) if isinstance(deps, list) else str(deps or "Ninguna")
-        lines.append(f"- Módulo: {s.get('name', 'Sin nombre')}")
-        lines.append(f"  Descripción: {s.get('description', '')}")
+        lines.append(f"- Módulo: {spec_item.get('name', 'Sin nombre')}")
+        lines.append(f"  Descripción: {spec_item.get('description', '')}")
         lines.append(f"  Dependencias: {deps_str}")
     return "\n".join(lines)

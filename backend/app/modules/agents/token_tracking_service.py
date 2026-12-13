@@ -12,50 +12,9 @@ from typing import Any
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
-from app.core.model_metadata import MODEL_METADATA
 from app.core.pricing import PricingCatalogService
 
 logger = logging.getLogger(__name__)
-
-_STATIC_DEFAULT_MODELS = {
-    "openai": "gpt-4o",
-    "google": "gemini-2.5-flash",
-    "anthropic": "claude-sonnet-4-5",
-    "deepseek": "deepseek-flash",
-}
-
-
-def _resolve_default_pricing(provider: str, models: dict) -> dict[str, float]:
-    dm = _STATIC_DEFAULT_MODELS.get(provider, "")
-    if dm in models and isinstance(models[dm], dict):
-        return {
-            "in": float(models[dm].get("input_price", 0.0)),
-            "out": float(models[dm].get("output_price", 0.0)),
-        }
-    for item in models.values():
-        if isinstance(item, dict) and "input_price" in item:
-            return {
-                "in": float(item.get("input_price", 0.0)),
-                "out": float(item.get("output_price", 0.0)),
-            }
-    return {"in": 0.0, "out": 0.0}
-
-# Compatibility export; rates and selector metadata share one source of truth.
-MODEL_PRICING = {
-    provider: {
-        **{
-            model: {
-                "in": float(item.get("input_price", 0.0)),
-                "out": float(item.get("output_price", 0.0)),
-            }
-            for model, item in models.items()
-            if isinstance(item, dict)
-        },
-        "_default": _resolve_default_pricing(provider, models),
-    }
-    for provider, models in MODEL_METADATA.items()
-}
-MODEL_PRICING["google_genai"] = MODEL_PRICING["google"]
 
 
 def calculate_token_cost(
@@ -159,7 +118,6 @@ def record_token_usage(
     model: str,
     input_tokens: int,
     output_tokens: int,
-    access_token: str | None = None,
     *,
     cached_input_tokens: int = 0,
     cache_creation_tokens: int = 0,
@@ -213,11 +171,11 @@ def record_token_usage(
         from app.modules.agents.models import TokenUsageLog
 
         with get_sync_session() as session:
-            p_uuid = uuid.UUID(project_id)
-            u_uuid = uuid.UUID(user_id)
+            project_uuid = uuid.UUID(project_id)
+            user_uuid = uuid.UUID(user_id)
             log = TokenUsageLog(
-                project_id=p_uuid,
-                user_id=u_uuid,
+                project_id=project_uuid,
+                user_id=user_uuid,
                 feature=feature,
                 stage=stage,
                 agent_role=agent_role,
@@ -267,7 +225,6 @@ class TokenUsageLoggerCallback(BaseCallbackHandler):
         agent_role: str = "Creador",
         provider: str = "openai",
         model: str = "gpt-4o",
-        access_token: str | None = None,
     ):
         super().__init__()
         self.project_id = project_id
@@ -277,7 +234,6 @@ class TokenUsageLoggerCallback(BaseCallbackHandler):
         self.agent_role = agent_role
         self.provider = provider
         self.model = model
-        self.access_token = access_token
 
     def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
         """Called when an LLM finishes execution."""
@@ -327,7 +283,6 @@ class TokenUsageLoggerCallback(BaseCallbackHandler):
                     model=self.model,
                     input_tokens=in_tokens,
                     output_tokens=out_tokens,
-                    access_token=self.access_token,
                     cached_input_tokens=cached,
                     cache_creation_tokens=created,
                     reasoning_tokens=reasoning,

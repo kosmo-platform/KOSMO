@@ -30,7 +30,6 @@ def _task(tmp_path: Path) -> CodegenTask:
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},

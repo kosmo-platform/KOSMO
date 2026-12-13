@@ -88,7 +88,6 @@ class PricingCatalogService:
     _last_synced_utc: datetime | None = None
     _last_error_mono: float | None = None
     _last_miss_refresh_mono: float | None = None
-    _source_override: BasePricingSource | None = None
 
     @staticmethod
     def _opencode_disk_cache_path() -> Path:
@@ -217,9 +216,9 @@ class PricingCatalogService:
                     select(ModelPricingRate).order_by(ModelPricingRate.synced_at.asc())
                 ).all()
                 for row in rows:
-                    p = _canonical_provider(getattr(row, "provider", ""))
-                    m_id = str(getattr(row, "model_id", "") or "").strip().lower()
-                    if not p or not m_id:
+                    canonical_provider = _canonical_provider(getattr(row, "provider", ""))
+                    model_id = str(getattr(row, "model_id", "") or "").strip().lower()
+                    if not canonical_provider or not model_id:
                         continue
                     tiers_list: list[CostTier] = []
                     raw_tiers = getattr(row, "context_tiers_json", None) or []
@@ -229,10 +228,10 @@ class PricingCatalogService:
                                 parsed_tier = CostTier.from_dict(item)
                                 if parsed_tier is not None:
                                     tiers_list.append(parsed_tier)
-                    tiers_list.sort(key=lambda t: t.min_input_tokens)
+                    tiers_list.sort(key=lambda tier: tier.min_input_tokens)
                     rate = ModelRate(
-                        provider=p,
-                        model_id=m_id,
+                        provider=canonical_provider,
+                        model_id=model_id,
                         input_price=float(row.input_price),
                         output_price=float(row.output_price),
                         cached_input_price=float(row.cached_input_price),
@@ -247,7 +246,7 @@ class PricingCatalogService:
                         source_url=str(row.source_url or ""),
                         verified_at=str(row.verified_at or ""),
                     )
-                    loaded.setdefault(p, {})[m_id] = rate
+                    loaded.setdefault(canonical_provider, {})[model_id] = rate
                     if getattr(row, "etag", None):
                         latest_etag = str(row.etag)
                     synced = getattr(row, "synced_at", None)
@@ -554,13 +553,14 @@ class PricingCatalogService:
                 and not cls._opencode_synced
                 and not _is_test_environment()
                 and source is None
-                and cls._source_override is None
             )
         needs_sync = force or cls._ttl_expired() or missing_opencode_feed
         if not needs_sync and missing_models:
-            for prov, mod in missing_models:
-                p = _canonical_provider(prov)
-                if cls._lookup_in_map(p, cls._merged_rates_for(p), mod) is None:
+            for provider_name, model_name in missing_models:
+                canonical_provider = _canonical_provider(provider_name)
+                if cls._lookup_in_map(
+                    canonical_provider, cls._merged_rates_for(canonical_provider), model_name
+                ) is None:
                     needs_sync = True
                     break
 
@@ -580,14 +580,13 @@ class PricingCatalogService:
             return False
 
         try:
-            active_source = source or cls._source_override or ModelsDevPricingSource()
+            active_source = source or ModelsDevPricingSource()
             with cls._lock:
                 bypass_etag = force or (
                     (not cls._opencode_models or not cls._temperature_unsupported)
                     and not cls._opencode_synced
                     and not _is_test_environment()
                     and source is None
-                    and cls._source_override is None
                 )
                 etag = None if bypass_etag else cls._etag
             result = active_source.fetch(

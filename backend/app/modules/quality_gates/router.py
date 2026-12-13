@@ -45,9 +45,7 @@ from app.modules.quality_gates.schemas import (
 router = APIRouter(prefix="/quality-gates", tags=["quality-gates"])
 
 
-def _assert_apply_writable(
-    access_token: str, project_id: str, doc_key: str, spec_id: str | None
-) -> None:
+def _assert_apply_writable(project_id: str, spec_id: str | None) -> None:
     """Guard de integridad codegen para los applies que reescriben documentos.
 
     Con un run de codegen activo en el proyecto: docs globales bloqueados; docs de
@@ -58,8 +56,8 @@ def _assert_apply_writable(
     from app.modules.codegen.service import CodegenService
 
     try:
-        lock = CodegenLock(access_token, project_id)
-        lock.assert_doc_writable(doc_key, spec_id, CodegenService.get_active_generation(project_id))
+        lock = CodegenLock(project_id)
+        lock.assert_doc_writable(spec_id, CodegenService.get_active_generation(project_id))
         if spec_id:
             lock.assert_phase_order(spec_id)
     except LockedError as exc:
@@ -67,7 +65,6 @@ def _assert_apply_writable(
 
 
 def _resolve_llm_credentials(
-    access_token: str,
     user_id: str,
     project_id: str,
     req_provider: str | None,
@@ -75,13 +72,13 @@ def _resolve_llm_credentials(
     doc_key: str,
 ) -> tuple[str, str, str]:
     """Resolves provider, model_name, and API key from user keys and agent configs."""
-    keys = ApiKeysService().get_keys(access_token, user_id)
-    configs = AgentConfigService().get_or_default(access_token, user_id, project_id)
+    keys = ApiKeysService().get_keys(user_id)
+    configs = AgentConfigService().get_or_default(user_id, project_id)
 
-    stage_key = to_agent_slot_stage_key(doc_key)
+    phase_or_document_key = to_agent_slot_stage_key(doc_key)
     # Prefer reviewer slot for quality gates validation/reasoning, fallback to creator slot
-    reviewer_config = configs.get(f"{stage_key}.reviewer", {})
-    creator_config = configs.get(f"{stage_key}.creator", {})
+    reviewer_config = configs.get(f"{phase_or_document_key}.reviewer", {})
+    creator_config = configs.get(f"{phase_or_document_key}.creator", {})
     slot_config = reviewer_config if reviewer_config.get("provider") else creator_config
 
     return resolve_slot_provider_model_and_key(
@@ -104,7 +101,6 @@ def generate_checklist_endpoint(
     _project=Depends(get_authorized_project),
 ):
     provider, model_name, api_key = _resolve_llm_credentials(
-        current_user.access_token,
         current_user.id,
         project_id,
         body.provider,
@@ -112,7 +108,6 @@ def generate_checklist_endpoint(
         body.doc_key,
     )
     return generate_phase_checklist(
-        access_token=current_user.access_token,
         user_id=current_user.id,
         project_id=project_id,
         doc_key=body.doc_key,
@@ -135,7 +130,6 @@ def get_checklist_endpoint(
     _project=Depends(get_authorized_project),
 ):
     return get_latest_checklist(
-        access_token=current_user.access_token,
         project_id=project_id,
         doc_key=doc_key,
         spec_id=spec_id,
@@ -150,15 +144,14 @@ def update_checklist_endpoint(
     body: ChecklistUpdateRequest,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    res = update_checklist_items(
-        access_token=current_user.access_token,
+    updated_checklist = update_checklist_items(
         checklist_id=checklist_id,
         items=body.items,
         user_id=current_user.id,
     )
-    if not res:
+    if not updated_checklist:
         raise HTTPException(status_code=404, detail="Checklist not found")
-    return res
+    return updated_checklist
 
 
 @router.post("/projects/{project_id}/checklist/remediate", response_model=ChecklistResponse)
@@ -170,9 +163,8 @@ def remediate_checklist_endpoint(
     current_user: CurrentUser = Depends(get_current_user),
     _project=Depends(get_authorized_project),
 ):
-    _assert_apply_writable(current_user.access_token, project_id, body.doc_key, body.spec_id)
+    _assert_apply_writable(project_id, body.spec_id)
     provider, model_name, api_key = _resolve_llm_credentials(
-        current_user.access_token,
         current_user.id,
         project_id,
         None,
@@ -180,7 +172,6 @@ def remediate_checklist_endpoint(
         body.doc_key,
     )
     return apply_checklist_remediations(
-        access_token=current_user.access_token,
         project_id=project_id,
         checklist_id=body.checklist_id,
         doc_key=body.doc_key,
@@ -205,7 +196,6 @@ def clarify_turn_endpoint(
     _project=Depends(get_authorized_project),
 ):
     provider, model_name, api_key = _resolve_llm_credentials(
-        current_user.access_token,
         current_user.id,
         project_id,
         body.provider,
@@ -213,14 +203,10 @@ def clarify_turn_endpoint(
         body.doc_key,
     )
     return handle_clarify_turn(
-        access_token=current_user.access_token,
         user_id=current_user.id,
         project_id=project_id,
         doc_key=body.doc_key,
         spec_id=body.spec_id,
-        answer=body.answer,
-        skip=body.skip,
-        finish_early=body.finish_early,
         provider=provider,
         model_name=model_name,
         api_key=api_key,
@@ -238,7 +224,6 @@ def reset_clarify_endpoint(
     _project=Depends(get_authorized_project),
 ):
     reset_clarify_session(
-        access_token=current_user.access_token,
         project_id=project_id,
         doc_key=doc_key,
         spec_id=spec_id,
@@ -255,9 +240,8 @@ def apply_clarify_batch_endpoint(
     current_user: CurrentUser = Depends(get_current_user),
     _project=Depends(get_authorized_project),
 ):
-    _assert_apply_writable(current_user.access_token, project_id, body.doc_key, body.spec_id)
+    _assert_apply_writable(project_id, body.spec_id)
     provider, model_name, api_key = _resolve_llm_credentials(
-        current_user.access_token,
         current_user.id,
         project_id,
         None,
@@ -265,7 +249,6 @@ def apply_clarify_batch_endpoint(
         body.doc_key,
     )
     return apply_clarify_batch_proposals(
-        access_token=current_user.access_token,
         user_id=current_user.id,
         project_id=project_id,
         session_id=body.session_id,
@@ -291,7 +274,6 @@ def analyze_endpoint(
     _project=Depends(get_authorized_project),
 ):
     provider, model_name, api_key = _resolve_llm_credentials(
-        current_user.access_token,
         current_user.id,
         project_id,
         body.provider,
@@ -299,7 +281,6 @@ def analyze_endpoint(
         body.doc_key,
     )
     return run_cross_artifact_analysis(
-        access_token=current_user.access_token,
         user_id=current_user.id,
         project_id=project_id,
         doc_key=body.doc_key,
@@ -321,7 +302,6 @@ def get_analysis_endpoint(
     _project=Depends(get_authorized_project),
 ):
     return get_latest_analysis_report(
-        access_token=current_user.access_token,
         project_id=project_id,
         doc_key=doc_key,
         spec_id=spec_id,
@@ -337,7 +317,6 @@ def update_finding_endpoint(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     ok = update_finding_status(
-        access_token=current_user.access_token,
         finding_id=finding_id,
         new_status=body.status,
         user_id=current_user.id,
@@ -356,9 +335,8 @@ def apply_analyze_remediations_endpoint(
     current_user: CurrentUser = Depends(get_current_user),
     _project=Depends(get_authorized_project),
 ):
-    _assert_apply_writable(current_user.access_token, project_id, body.doc_key, body.spec_id)
+    _assert_apply_writable(project_id, body.spec_id)
     provider, model_name, api_key = _resolve_llm_credentials(
-        current_user.access_token,
         current_user.id,
         project_id,
         None,
@@ -366,7 +344,6 @@ def apply_analyze_remediations_endpoint(
         body.doc_key,
     )
     return apply_analyze_remediations(
-        access_token=current_user.access_token,
         project_id=project_id,
         report_id=body.report_id,
         doc_key=body.doc_key,

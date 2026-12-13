@@ -24,10 +24,10 @@ class TestGitHubDeviceFlow(unittest.TestCase):
         self.now = 100.0
         self.keys = MagicMock()
         self.stored = {}
-        self.keys.save_key.side_effect = lambda session, uid, provider, value: self.stored.update(
+        self.keys.save_key.side_effect = lambda uid, provider, value: self.stored.update(
             {uid: value}
         )
-        self.keys.get_keys.side_effect = lambda session, uid: (
+        self.keys.get_keys.side_effect = lambda uid: (
             {"github": self.stored[uid]} if uid in self.stored else {}
         )
         self.flow = GitHubDeviceFlow(self.keys)
@@ -58,7 +58,7 @@ class TestGitHubDeviceFlow(unittest.TestCase):
         self.post.return_value = response(
             {"access_token": "test-oauth-token", "scope": ",".join(SCOPES)}
         )
-        return self.flow.poll("kosmo-session", uid, authorization.authorization_id)
+        return self.flow.poll(uid, authorization.authorization_id)
 
     def test_start_only_uses_public_client_id_and_never_returns_device_code(self):
         device = self.start()
@@ -109,47 +109,47 @@ class TestGitHubDeviceFlow(unittest.TestCase):
         device = self.start(interval=8)
         calls = self.post.call_count
         self.assertEqual(
-            self.flow.poll("session", "user-1", device.authorization_id).status, "pending"
+            self.flow.poll("user-1", device.authorization_id).status, "pending"
         )
         self.assertEqual(self.post.call_count, calls)
         self.now += 8
         self.post.return_value = response({"error": "authorization_pending"})
         self.assertEqual(
-            self.flow.poll("session", "user-1", device.authorization_id).status, "pending"
+            self.flow.poll("user-1", device.authorization_id).status, "pending"
         )
-        self.flow.poll("session", "user-1", device.authorization_id)
+        self.flow.poll("user-1", device.authorization_id)
         self.assertEqual(self.post.call_count, calls + 1)
 
     def test_slow_down_adds_five_seconds_and_respects_provider_interval(self):
         device = self.start()
         self.now += 5
         self.post.return_value = response({"error": "slow_down", "interval": 12})
-        result = self.flow.poll("session", "user-1", device.authorization_id)
+        result = self.flow.poll("user-1", device.authorization_id)
         self.assertEqual(result.interval, 12)
         count = self.post.call_count
         self.now += 11
-        self.flow.poll("session", "user-1", device.authorization_id)
+        self.flow.poll("user-1", device.authorization_id)
         self.assertEqual(self.post.call_count, count)
         self.now += 1
         self.post.return_value = response({"error": "slow_down"})
-        self.assertEqual(self.flow.poll("session", "user-1", device.authorization_id).interval, 17)
+        self.assertEqual(self.flow.poll("user-1", device.authorization_id).interval, 17)
 
     def test_authorization_is_owner_bound_and_cannot_be_replayed(self):
         device = self.start()
         with self.assertRaises(HTTPException) as ctx:
-            self.flow.poll("session", "user-2", device.authorization_id)
+            self.flow.poll("user-2", device.authorization_id)
         self.assertEqual(ctx.exception.status_code, 404)
         with self.assertRaises(HTTPException):
             self.flow.cancel("user-2", device.authorization_id)
         self.assertEqual(self.approve(device).status, "authorized")
         self.keys.save_key.assert_called_once_with(
-            "kosmo-session", "user-1", "github", "test-oauth-token"
+            "user-1", "github", "test-oauth-token"
         )
         payload = self.post.call_args.kwargs["data"]
         self.assertEqual(payload["grant_type"], "urn:ietf:params:oauth:grant-type:device_code")
         self.assertNotIn("client_secret", payload)
         with self.assertRaises(HTTPException):
-            self.flow.poll("session", "user-1", device.authorization_id)
+            self.flow.poll("user-1", device.authorization_id)
 
     def test_cancel_or_disconnect_prevents_a_late_token_from_being_saved(self):
         for operation in ("cancel", "disconnect"):
@@ -160,12 +160,12 @@ class TestGitHubDeviceFlow(unittest.TestCase):
                 if operation == "cancel":
                     self.flow.cancel("user-1", device.authorization_id)
                 else:
-                    self.flow.disconnect("session", "user-1")
+                    self.flow.disconnect("user-1")
                 return response({"access_token": "late-token", "scope": ",".join(SCOPES)})
 
             self.post.side_effect = late_response
             with self.assertRaises(HTTPException):
-                self.flow.poll("session", "user-1", device.authorization_id)
+                self.flow.poll("user-1", device.authorization_id)
             self.keys.save_key.assert_not_called()
             self.post.side_effect = None
 
@@ -175,19 +175,19 @@ class TestGitHubDeviceFlow(unittest.TestCase):
 
         def reentrant_post(*args, **kwargs):
             self.assertEqual(
-                self.flow.poll("session", "user-1", device.authorization_id).status, "pending"
+                self.flow.poll("user-1", device.authorization_id).status, "pending"
             )
             return response({"error": "authorization_pending"})
 
         self.post.side_effect = reentrant_post
-        self.flow.poll("session", "user-1", device.authorization_id)
+        self.flow.poll("user-1", device.authorization_id)
         self.assertEqual(self.post.call_count, 2)
 
     def test_new_start_supersedes_the_previous_attempt(self):
         first = self.start()
         second = self.start()
         with self.assertRaises(HTTPException):
-            self.flow.poll("session", "user-1", first.authorization_id)
+            self.flow.poll("user-1", first.authorization_id)
         self.assertEqual(self.approve(second).status, "authorized")
 
     def test_expiration_and_denial_are_terminal_without_saving_tokens(self):
@@ -196,13 +196,13 @@ class TestGitHubDeviceFlow(unittest.TestCase):
             self.now += 5
             self.post.return_value = response({"error": upstream})
             self.assertEqual(
-                self.flow.poll("session", "user-1", device.authorization_id).status, expected
+                self.flow.poll("user-1", device.authorization_id).status, expected
             )
         device = self.start(expires=5)
         self.now += 5
         count = self.post.call_count
         self.assertEqual(
-            self.flow.poll("session", "user-1", device.authorization_id).status, "expired"
+            self.flow.poll("user-1", device.authorization_id).status, "expired"
         )
         self.assertEqual(self.post.call_count, count)
         self.keys.save_key.assert_not_called()
@@ -221,7 +221,7 @@ class TestGitHubDeviceFlow(unittest.TestCase):
             self.now += 5
             self.post.return_value = response(token_data)
             with self.assertRaises(HTTPException):
-                self.flow.poll("session", "user-1", device.authorization_id)
+                self.flow.poll("user-1", device.authorization_id)
             self.keys.save_key.assert_not_called()
 
     def test_network_error_is_safe_and_can_be_retried(self):
@@ -229,7 +229,7 @@ class TestGitHubDeviceFlow(unittest.TestCase):
         self.now += 5
         self.post.side_effect = httpx.ReadTimeout("must not echo device code")
         with self.assertRaises(HTTPException) as ctx:
-            self.flow.poll("session", "user-1", device.authorization_id)
+            self.flow.poll("user-1", device.authorization_id)
         self.assertEqual(ctx.exception.status_code, 502)
         self.assertNotIn("must not echo", ctx.exception.detail)
         self.post.side_effect = None
@@ -249,7 +249,7 @@ class TestGitHubDeviceFlow(unittest.TestCase):
                 "html_url": "https://github.com/owner/generated",
             }
         )
-        repo = service.create_repo("session", "user-1", "generated", "Generated by KOSMO")
+        repo = service.create_repo("user-1", "generated", "Generated by KOSMO")
         self.assertFalse(repo.private)
         self.assertIs(self.post.call_args.kwargs["json"]["private"], False)
         self.assertEqual(
@@ -261,7 +261,7 @@ class TestGitHubDeviceFlow(unittest.TestCase):
         ):
             self.assertTrue(
                 service.prepare_workspace_repo(
-                    "session", "user-1", "owner/generated", "main", temporary
+                    "user-1", "owner/generated", "main", temporary
                 )
             )
             self.assertEqual(git.call_args.args[0][0], "clone")
@@ -270,7 +270,6 @@ class TestGitHubDeviceFlow(unittest.TestCase):
             git.side_effect = ["", " M code.py", "", "commit-sha", ""]
             with patch.object(service, "prepare_workspace_repo"):
                 service.commit_and_push_workspace(
-                    "session",
                     "user-1",
                     "owner/generated",
                     "main",
@@ -285,7 +284,7 @@ class TestGitHubDeviceFlow(unittest.TestCase):
         service.api_keys_service = self.keys
         self.stored["user-1"] = "existing-token"
         with patch("app.modules.github.service.httpx.get", return_value=response({}, status=403)):
-            self.assertFalse(service.get_status("session", "user-1").connected)
+            self.assertFalse(service.get_status("user-1").connected)
         self.keys.delete_key.assert_not_called()
 
     def test_repository_creation_checks_the_visibility_returned_by_github(self):
@@ -304,7 +303,7 @@ class TestGitHubDeviceFlow(unittest.TestCase):
             status=201,
         )
         with self.assertRaises(HTTPException) as ctx:
-            service.create_repo("session", "user-1", "generated", "")
+            service.create_repo("user-1", "generated", "")
         self.assertEqual(ctx.exception.detail, "github_repo_not_public")
 
     def test_git_uses_environment_header_not_url_or_arguments(self):
@@ -347,7 +346,7 @@ class TestDeviceRoutes(unittest.TestCase):
                 json={"authorization_id": "opaque-id-that-is-long-enough"},
             )
             self.assertEqual(result.json(), {"status": "authorized", "interval": 5})
-            poll.assert_called_once_with("session", "owner", "opaque-id-that-is-long-enough")
+            poll.assert_called_once_with("owner", "opaque-id-that-is-long-enough")
 
     def test_repo_creation_rejects_private_visibility_before_calling_github(self):
         self.app.dependency_overrides[get_current_user] = lambda: CurrentUser("owner", None, "session")
@@ -371,4 +370,4 @@ class TestDeviceRoutes(unittest.TestCase):
             result = self.client.post("/api/v1/github/repos", json={"name": "generated"})
             self.assertEqual(result.status_code, 200)
             self.assertFalse(result.json()["private"])
-            create.assert_called_once_with("session", "owner", "generated", "")
+            create.assert_called_once_with("owner", "generated", "")

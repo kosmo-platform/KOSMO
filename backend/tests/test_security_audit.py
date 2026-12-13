@@ -137,12 +137,12 @@ def test_reveal_key_authorization_and_safety(crypto_key):
         mock_session.get.return_value = mock_record
 
         # Owner reveals existing provider key -> succeeds
-        revealed = service.reveal_key("token", owner_id, "openai")
+        revealed = service.reveal_key(owner_id, "openai")
         assert revealed == secret_key
 
         # Non-existent provider -> raises 404
         with pytest.raises(HTTPException) as exc_info:
-            service.reveal_key("token", owner_id, "anthropic")
+            service.reveal_key(owner_id, "anthropic")
         assert exc_info.value.status_code == 404
 
 

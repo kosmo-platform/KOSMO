@@ -7,19 +7,9 @@ from pydantic import BaseModel, Field, field_validator
 
 STATUS_CREATED = "created"                     # repo vinculado, aún sin desplegar
 STATUS_AWAITING_BLUEPRINT = "awaiting_blueprint"  # el usuario abrió el 1-Click; falta confirmar
-STATUS_DEPLOYING = "deploying"                 # despliegue en curso detectado en Render
 STATUS_LIVE = "live"                           # URL confirmada; Render re-despliega en cada push
-STATUS_FAILED = "failed"                       # falla detectada en el servicio o blueprint de Render
 
 PERSISTED_DEPLOYMENT_STATUSES = (STATUS_CREATED, STATUS_AWAITING_BLUEPRINT, STATUS_LIVE)
-EFFECTIVE_DEPLOYMENT_STATUSES = (
-    STATUS_CREATED,
-    STATUS_AWAITING_BLUEPRINT,
-    STATUS_DEPLOYING,
-    STATUS_LIVE,
-    STATUS_FAILED,
-)
-VALID_STATUSES = PERSISTED_DEPLOYMENT_STATUSES
 
 EffectiveDeploymentStatusLiteral = Literal[
     "created",

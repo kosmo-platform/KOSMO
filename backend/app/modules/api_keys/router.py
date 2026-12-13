@@ -23,7 +23,7 @@ def get_keys(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> ApiKeysResponse:
     api_keys_service = ApiKeysService()
-    decrypted_keys = api_keys_service.get_keys(current_user.access_token, current_user.id)
+    decrypted_keys = api_keys_service.get_keys(current_user.id)
     from app.core.crypto import mask_key
 
     return ApiKeysResponse(
@@ -43,7 +43,6 @@ def save_key(
 ) -> ApiKeysResponse:
     api_keys_service = ApiKeysService()
     masked_keys = api_keys_service.save_key(
-        current_user.access_token,
         current_user.id,
         request_body.provider,
         request_body.key,
@@ -59,7 +58,7 @@ def delete_key(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> DeleteKeyResponse:
     api_keys_service = ApiKeysService()
-    masked_keys = api_keys_service.delete_key(current_user.access_token, current_user.id, provider)
+    masked_keys = api_keys_service.delete_key(current_user.id, provider)
     return DeleteKeyResponse(keys=masked_keys, provider=provider)
 
 
@@ -87,9 +86,7 @@ def test_saved_key(
     current_user: CurrentUser = Depends(get_current_user),
 ) -> TestKeyResponse:
     api_keys_service = ApiKeysService()
-    is_valid, validation_error = api_keys_service.test_saved_key(
-        current_user.access_token, current_user.id, provider
-    )
+    is_valid, validation_error = api_keys_service.test_saved_key(current_user.id, provider)
     return TestKeyResponse(ok=is_valid, provider=provider, error=validation_error)
 
 
@@ -107,7 +104,7 @@ def reveal_key(
 
         raise http_error("Debes confirmar la acción (confirm: true)", status_code=400)
     api_keys_service = ApiKeysService()
-    revealed_api_key = api_keys_service.reveal_key(current_user.access_token, current_user.id, provider)
+    revealed_api_key = api_keys_service.reveal_key(current_user.id, provider)
     return RevealResponse(provider=provider, key=revealed_api_key)
 
 
@@ -120,7 +117,5 @@ def sync_models_for_provider(
 ) -> TestKeyResponse:
     """Tests the saved API key and refreshes active models from the provider."""
     api_keys_service = ApiKeysService()
-    is_valid, validation_error = api_keys_service.test_saved_key(
-        current_user.access_token, current_user.id, provider
-    )
+    is_valid, validation_error = api_keys_service.test_saved_key(current_user.id, provider)
     return TestKeyResponse(ok=is_valid, provider=provider, error=validation_error)

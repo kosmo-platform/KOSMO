@@ -35,8 +35,7 @@ def _contract() -> str:
 
 
 def test_technical_contract_validates_every_requirement():
-    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
-    value, issues = validate_technical_requirements_document(_contract(), REQUIREMENTS, contract)
+    value, issues = validate_technical_requirements_document(_contract(), REQUIREMENTS)
     assert value is not None
     assert issues == []
     rendered = render_markdown(value)
@@ -45,7 +44,6 @@ def test_technical_contract_validates_every_requirement():
 
 
 def test_quality_contract_is_derived_for_ui_projects():
-    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
     value, issues = validate_technical_requirements_document(
         '{"module":"catalogo","requirements":['
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
@@ -54,7 +52,6 @@ def test_quality_contract_is_derived_for_ui_projects():
         '"required_tests":["test_baja_positivo","test_baja_negativo"]}],'
         '"ui":{"routes":["/libros"],"flows":[{"id":"alta","steps":[]}]}}',
         REQUIREMENTS,
-        contract,
     )
     assert value is not None and not issues
     quality = value["quality"]
@@ -74,13 +71,12 @@ def test_quality_contract_skips_e2e_without_ui():
 
 
 def test_technical_contract_reports_missing_requirement():
-    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
     only_one = (
         '{"module":"catalogo","requirements":['
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
         '"required_tests":["test_alta_positivo","test_alta_negativo"]}]}'
     )
-    _value, issues = validate_technical_requirements_document(only_one, REQUIREMENTS, contract)
+    _value, issues = validate_technical_requirements_document(only_one, REQUIREMENTS)
     assert any("REQ-02" in issue for issue in issues)
 
 
@@ -141,7 +137,6 @@ def test_codegen_prompt_contains_hidden_technical_contract(tmp_path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},
@@ -178,7 +173,6 @@ def test_write_workspace_publishes_technical_contract_copy_in_specs(tmp_path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},
@@ -215,8 +209,7 @@ def test_hash_state_changes_when_requirements_change():
 
 
 def test_required_technical_tests_must_exist_in_generated_files(tmp_path):
-    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
-    value, issues = validate_technical_requirements_document(_contract(), REQUIREMENTS, contract)
+    value, issues = validate_technical_requirements_document(_contract(), REQUIREMENTS)
     assert value is not None and not issues
     tasks_text = (
         "### TASK-01: Catálogo\n"
@@ -246,7 +239,6 @@ def test_required_technical_tests_must_exist_in_generated_files(tmp_path):
 
 
 def test_technical_contract_requires_executable_test_names():
-    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
     no_names = (
         '{"module":"catalogo","requirements":['
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
@@ -254,12 +246,11 @@ def test_technical_contract_requires_executable_test_names():
         '{"id":"REQ-02","business_goal":"Baja","data_rules":["baja"],'
         '"required_tests":["test_baja"]}]}'
     )
-    _value, issues = validate_technical_requirements_document(no_names, REQUIREMENTS, contract)
+    _value, issues = validate_technical_requirements_document(no_names, REQUIREMENTS)
     assert any("no declara nombres test_" in issue for issue in issues)
 
 
 def test_technical_contract_requires_negative_test_for_error_cases():
-    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
     one_test = (
         '{"module":"catalogo","requirements":['
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
@@ -268,7 +259,7 @@ def test_technical_contract_requires_negative_test_for_error_cases():
         '{"id":"REQ-02","business_goal":"Baja","data_rules":["baja"],'
         '"required_tests":["test_baja"]}]}'
     )
-    _value, issues = validate_technical_requirements_document(one_test, REQUIREMENTS, contract)
+    _value, issues = validate_technical_requirements_document(one_test, REQUIREMENTS)
     assert any("al menos dos tests" in issue for issue in issues)
 
 
@@ -296,7 +287,6 @@ def test_write_workspace_persists_hidden_traceability_matrix(tmp_path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},
@@ -327,7 +317,6 @@ def test_write_base_scaffold_adds_quality_tooling_and_ci(tmp_path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},
@@ -370,7 +359,6 @@ def test_write_workspace_generates_quality_and_real_e2e_orchestrator(tmp_path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},
@@ -403,7 +391,7 @@ def test_quality_tooling_merges_into_existing_frontend_package(tmp_path):
     task = CodegenTask(
         user_id="user", access_token="", project_id="project", project_name="Demo",
         spec_id=None, spec_name=None, level="full", retention="keep", sync_github=False,
-        stack="fastapi-react", prompt="", provider="", model="", api_keys={},
+        stack="fastapi-react", provider="", model="", api_keys={},
         repo_name=None, branch="main", workspace_dir=tmp_path,
     )
     write_base_scaffold(tmp_path, task)
@@ -414,7 +402,6 @@ def test_quality_tooling_merges_into_existing_frontend_package(tmp_path):
     assert tsconfig["compilerOptions"]["strict"] is True
 
 def test_technical_contract_allows_extra_critical_tests():
-    contract = ArchitectureContract.for_spec("Catálogo", "spec-1")
     value, issues = validate_technical_requirements_document(
         '{"module":"catalogo","requirements":['
         '{"id":"REQ-01","business_goal":"Alta","api_contracts":["POST /libros"],'
@@ -422,7 +409,6 @@ def test_technical_contract_allows_extra_critical_tests():
         '{"id":"REQ-02","business_goal":"Baja","data_rules":["baja"],'
         '"required_tests":["test_baja_positivo","test_baja_negativo"]}]}',
         REQUIREMENTS,
-        contract,
     )
     assert value is not None
     assert not issues
@@ -451,7 +437,6 @@ def test_prompts_are_domain_agnostic_and_encode_invariant_principles(tmp_path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},

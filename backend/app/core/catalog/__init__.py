@@ -1,6 +1,6 @@
 from .base_adapter import BaseModelAdapter
 from .models import ProviderModel
-from .registry import get_model_adapter, supported_adapters
+from .registry import get_model_adapter
 from .schemas import DiscoveredModel, RequestConfig
 from .service import ProviderCatalogService
 
@@ -11,5 +11,4 @@ __all__ = [
     "ProviderModel",
     "RequestConfig",
     "get_model_adapter",
-    "supported_adapters",
 ]

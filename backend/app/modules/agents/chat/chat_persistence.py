@@ -10,7 +10,6 @@ logger = logging.getLogger(__name__)
 
 
 def save_chat_message_to_db(
-    access_token: str,
     project_id: str,
     user_id: str,
     doc_key: str,
@@ -56,7 +55,6 @@ def save_chat_message_to_db(
 
 
 def get_chat_history_from_db(
-    access_token: str,
     project_id: str,
     doc_key: str = "brief",
     spec_id: str | None = None,
@@ -83,18 +81,18 @@ def get_chat_history_from_db(
             rows = list(session.execute(statement).scalars().all())
             return [
                 {
-                    "id": str(r.id),
-                    "project_id": str(r.project_id),
-                    "user_id": str(r.user_id),
-                    "doc_key": r.doc_key,
-                    "spec_id": str(r.spec_id) if r.spec_id else None,
-                    "role": r.role,
-                    "agent_name": r.agent_name,
-                    "message_text": r.message_text,
-                    "proposal_json": r.proposal_json,
-                    "created_at": str(r.created_at),
+                    "id": str(message_row.id),
+                    "project_id": str(message_row.project_id),
+                    "user_id": str(message_row.user_id),
+                    "doc_key": message_row.doc_key,
+                    "spec_id": str(message_row.spec_id) if message_row.spec_id else None,
+                    "role": message_row.role,
+                    "agent_name": message_row.agent_name,
+                    "message_text": message_row.message_text,
+                    "proposal_json": message_row.proposal_json,
+                    "created_at": str(message_row.created_at),
                 }
-                for r in rows
+                for message_row in rows
             ]
     except Exception as error:
         logger.error("[get_chat_history_from_db] Error fetching chat history: %s", error)
@@ -102,7 +100,6 @@ def get_chat_history_from_db(
 
 
 def update_chat_message_proposal_status(
-    access_token: str,
     message_id: str,
     status: str,
     user_id: str = "",

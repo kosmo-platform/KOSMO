@@ -44,7 +44,6 @@ def test_stream_exposes_localizable_statuses_without_translating_user_content(mo
                 "project",
                 "user",
                 "test",
-                "test",
                 "deepseek",
                 "test-model",
                 "Refine",

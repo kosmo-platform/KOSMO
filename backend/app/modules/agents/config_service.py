@@ -205,8 +205,11 @@ class AgentConfigService:
 
     @classmethod
     def _build_global_defaults(cls, rows: list[AgentConfig], keys: dict[str, str]) -> dict:
-        merged = {k: dict(v) for k, v in DEFAULT_CONFIGS.items()}
-        provider = next((p for p, key in keys.items() if key and p in LLM_PROVIDERS), "")
+        merged = {slot_name: dict(slot_defaults) for slot_name, slot_defaults in DEFAULT_CONFIGS.items()}
+        provider = next(
+            (provider_name for provider_name, key in keys.items() if key and provider_name in LLM_PROVIDERS),
+            "",
+        )
         if provider:
             for slot, cfg in merged.items():
                 cfg["provider"] = provider
@@ -219,19 +222,21 @@ class AgentConfigService:
                     cfg["source"] = "global"
 
         for row in rows:
-            sk = row.slot_key
-            if sk.startswith("project_") or sk not in merged:
+            slot_key = row.slot_key
+            if slot_key.startswith("project_") or slot_key not in merged:
                 continue
             if row.provider and row.provider in LLM_PROVIDERS:
-                merged[sk]["provider"] = row.provider
+                merged[slot_key]["provider"] = row.provider
                 default_slot_model = (
                     opencode_default_model_for(row.provider) or default_model_for(row.provider)
-                    if sk == "code"
+                    if slot_key == "code"
                     else default_model_for(row.provider)
                 )
-                merged[sk]["model"] = row.model if sk == "translator" else row.model or default_slot_model
-                if sk == "translator":
-                    merged[sk]["source"] = "global"
+                merged[slot_key]["model"] = (
+                    row.model if slot_key == "translator" else row.model or default_slot_model
+                )
+                if slot_key == "translator":
+                    merged[slot_key]["source"] = "global"
         return merged
 
     @classmethod
@@ -290,9 +295,7 @@ class AgentConfigService:
             )
             return refreshed
 
-    def get_or_default(
-        self, access_token: str, user_id: str, project_id: str | None = None
-    ) -> dict:
+    def get_or_default(self, user_id: str, project_id: str | None = None) -> dict:
         from app.modules.api_keys.service import ApiKeysService
 
         user_uuid = uuid.UUID(user_id)
@@ -304,27 +307,29 @@ class AgentConfigService:
             merged = self._build_global_defaults(rows, keys)
             if project_id:
                 prefix = f"project_{project_id}."
-                local_overrides = [r for r in rows if r.slot_key.startswith(prefix)]
+                local_overrides = [row for row in rows if row.slot_key.startswith(prefix)]
                 existing_non_translator_slots = {
-                    r.slot_key for r in local_overrides if not r.slot_key.endswith(".translator")
+                    row.slot_key for row in local_overrides if not row.slot_key.endswith(".translator")
                 }
                 has_missing_snapshot = any(
-                    k != "translator" and v.get("provider") and f"{prefix}{k}" not in existing_non_translator_slots
-                    for k, v in merged.items()
+                    slot_name != "translator"
+                    and slot_defaults.get("provider")
+                    and f"{prefix}{slot_name}" not in existing_non_translator_slots
+                    for slot_name, slot_defaults in merged.items()
                 )
                 if has_missing_snapshot:
                     # Lazily snapshot missing project slots when project exists in DB.
                     try:
-                        p_uuid = uuid.UUID(project_id)
+                        project_uuid = uuid.UUID(project_id)
                     except ValueError:
-                        p_uuid = None
-                    if p_uuid and inspect(session.connection()).has_table("projects"):
+                        project_uuid = None
+                    if project_uuid and inspect(session.connection()).has_table("projects"):
                         from app.modules.projects.models import Project
 
                         exists = (
                             session.query(Project.id)
                             .filter(
-                                Project.id == p_uuid,
+                                Project.id == project_uuid,
                                 Project.owner_id == user_uuid,
                                 Project.deleted_at.is_(None),
                             )
@@ -335,9 +340,9 @@ class AgentConfigService:
                             snap_rows = self.snapshot_project_configs_in_session(
                                 session, user_uuid, project_id, rows
                             )
-                            by_slot = {r.slot_key: r for r in local_overrides}
-                            for r in snap_rows:
-                                by_slot[r.slot_key] = r
+                            by_slot = {row.slot_key: row for row in local_overrides}
+                            for snap_row in snap_rows:
+                                by_slot[snap_row.slot_key] = snap_row
                             local_overrides = list(by_slot.values())
 
         if project_id:
@@ -361,12 +366,10 @@ class AgentConfigService:
 
     def save(
         self,
-        access_token: str,
         user_id: str,
         slot_key: str,
         provider: str,
         model: str,
-        system_prompt: str | None = None,
     ) -> dict:
         user_uuid = uuid.UUID(user_id)
         base_slot = slot_key.rsplit(".", 1)[-1]

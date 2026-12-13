@@ -151,7 +151,6 @@ def main() -> None:
         retention=args.retention,
         sync_github=False,
         stack=settings.codegen_stack,
-        prompt="",
         provider=provider,
         model=model,
         api_keys=keys,

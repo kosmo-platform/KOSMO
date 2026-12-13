@@ -64,9 +64,7 @@ class UpdateMessageStatusRequest(BaseModel):
 router = APIRouter(prefix="/agents", tags=["agents"])
 
 
-def _assert_phase_writable(
-    access_token: str, project_id: str, doc_key: str, spec_id: str | None
-) -> None:
+def _assert_phase_writable(project_id: str, spec_id: str | None) -> None:
     """Guard de integridad codegen antes de arrancar una fase de generación.
 
     Con un run de codegen activo en el proyecto: fases globales (brief/roadmap/specs/
@@ -80,8 +78,8 @@ def _assert_phase_writable(
     from app.modules.codegen.service import CodegenService
 
     try:
-        lock = CodegenLock(access_token, project_id)
-        lock.assert_doc_writable(doc_key, spec_id, CodegenService.get_active_generation(project_id))
+        lock = CodegenLock(project_id)
+        lock.assert_doc_writable(spec_id, CodegenService.get_active_generation(project_id))
         if spec_id:
             lock.assert_phase_order(spec_id)
     except LockedError as exc:
@@ -93,7 +91,7 @@ def _assert_phase_writable(
 
 @router.post("/projects/{project_id}/generate/stream")
 @rate_limit("10/minute")
-async def generate_discovery_stream(
+async def generate_phase_stream(
     project_id: str,
     request: Request,
     body: GenerateRequest | None = None,
@@ -116,19 +114,14 @@ async def generate_discovery_stream(
     # curso/es upstream. Fases de specs no generadas siguen permitidas.
     await asyncio.to_thread(
         _assert_phase_writable,
-        current_user.access_token,
         project_id,
-        doc_key,
         body.spec_id if body else None,
     )
 
     # Load user config without blocking the event loop
-    keys = await asyncio.to_thread(
-        ApiKeysService().get_keys, current_user.access_token, current_user.id
-    )
+    keys = await asyncio.to_thread(ApiKeysService().get_keys, current_user.id)
     configs = await asyncio.to_thread(
         AgentConfigService().get_or_default,
-        current_user.access_token,
         current_user.id,
         project_id,
     )
@@ -189,8 +182,8 @@ async def generate_discovery_stream(
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
-        stage_key = doc_key if doc_key != "brief" else "discovery"
-        reviewer_slot_config = configs.get(f"{stage_key}.reviewer", {})
+        phase_or_document_key = doc_key if doc_key != "brief" else "discovery"
+        reviewer_slot_config = configs.get(f"{phase_or_document_key}.reviewer", {})
         configured_rev_provider = (reviewer_slot_config.get("provider") or "").strip()
         if configured_rev_provider and keys.get(configured_rev_provider):
             rev_provider = configured_rev_provider
@@ -200,7 +193,7 @@ async def generate_discovery_stream(
             rev_provider = provider
             rev_model = model_name
             rev_api_key = api_key
-        rev_rubric = DEFAULT_RUBRICS.get(stage_key)
+        rev_rubric = DEFAULT_RUBRICS.get(phase_or_document_key)
 
         deadline = time.monotonic() + DESIGN_TIMEOUT_SECONDS
         execution_context = PhaseExecutionContext(
@@ -312,9 +305,7 @@ def get_configs(
 ):
     if project_id:
         assert_project_owner(project_id, current_user.id)
-    configs = AgentConfigService().get_or_default(
-        current_user.access_token, current_user.id, project_id
-    )
+    configs = AgentConfigService().get_or_default(current_user.id, project_id)
     rubrics = dict(DEFAULT_RUBRICS)
     return AgentConfigsResponse(configs={**configs, "_rubrics": rubrics})
 
@@ -331,12 +322,10 @@ def save_config(
         project_id = slot_key[len("project_"):].split(".", 1)[0]
         assert_project_owner(project_id, current_user.id)
     return AgentConfigService().save(
-        current_user.access_token,
         current_user.id,
         slot_key,
         body.provider,
         body.model,
-        None,
     )
 
 
@@ -359,7 +348,6 @@ def get_sdd_workflow_catalog() -> dict:
 
 
 @router.get("/projects/{project_id}/chat-history")
-@router.get("/agents/projects/{project_id}/chat-history")
 @rate_limit("60/minute")
 async def get_project_chat_history(
     project_id: str,
@@ -371,7 +359,6 @@ async def get_project_chat_history(
 ):
     """Get persisted chat history for a given project and document key / spec."""
     return get_chat_history_from_db(
-        access_token=current_user.access_token,
         project_id=project_id,
         doc_key=doc_key,
         spec_id=spec_id,
@@ -389,22 +376,16 @@ def project_phase_chat(
 ):
     """Endpoint for in-context chat assistant per phase. Analyzes user request and returns proposal if applicable."""
     if body and body.spec_id:
-        _assert_phase_writable(
-            current_user.access_token,
-            project_id,
-            body.doc_key or "overview",
-            body.spec_id,
-        )
-    keys = ApiKeysService().get_keys(current_user.access_token, current_user.id)
+        _assert_phase_writable(project_id, body.spec_id)
+    keys = ApiKeysService().get_keys(current_user.id)
     configs = AgentConfigService().get_or_default(
-        current_user.access_token,
         current_user.id,
         project_id,
     )
 
-    raw_doc_key = body.doc_key if body and body.doc_key else "discovery"
-    stage_key = to_agent_slot_stage_key(raw_doc_key)
-    slot_key = f"{stage_key}.creator"
+    phase_or_document_key = body.doc_key if body and body.doc_key else "discovery"
+    slot_prefix = to_agent_slot_stage_key(phase_or_document_key)
+    slot_key = f"{slot_prefix}.creator"
     chat_slot = configs.get("chat", {})
     creator_slot = configs.get(slot_key, {})
     slot_config = (
@@ -423,44 +404,29 @@ def project_phase_chat(
     try:
         # 1. Save user message to DB
         save_chat_message_to_db(
-            access_token=current_user.access_token,
             user_id=current_user.id,
             project_id=project_id,
-            doc_key=raw_doc_key,
+            doc_key=phase_or_document_key,
             spec_id=body.spec_id,
             role="user",
             agent_name=None,
             message_text=body.message,
         )
 
-        if raw_doc_key == "specs":
-            res = run_specs_chat_agent(
+        if phase_or_document_key == "specs":
+            chat_result = run_specs_chat_agent(
                 project_id=project_id,
                 user_id=current_user.id,
-                access_token=current_user.access_token,
                 api_key=api_key,
                 provider=provider,
                 model_name=model_name,
                 message=body.message,
                 current_content=body.current_content,
             )
-        elif raw_doc_key == "overview":
-            res = run_overview_chat_agent(
+        elif phase_or_document_key == "overview":
+            chat_result = run_overview_chat_agent(
                 project_id=project_id,
                 user_id=current_user.id,
-                access_token=current_user.access_token,
-                api_key=api_key,
-                provider=provider,
-                model_name=model_name,
-                message=body.message,
-                current_content=body.current_content,
-                spec_id=body.spec_id,
-            )
-        elif raw_doc_key == "requirements":
-            res = run_requirements_chat_agent(
-                project_id=project_id,
-                user_id=current_user.id,
-                access_token=current_user.access_token,
                 api_key=api_key,
                 provider=provider,
                 model_name=model_name,
@@ -468,22 +434,31 @@ def project_phase_chat(
                 current_content=body.current_content,
                 spec_id=body.spec_id,
             )
-        elif raw_doc_key == "roadmap":
-            res = run_roadmap_chat_agent(
+        elif phase_or_document_key == "requirements":
+            chat_result = run_requirements_chat_agent(
                 project_id=project_id,
                 user_id=current_user.id,
-                access_token=current_user.access_token,
+                api_key=api_key,
+                provider=provider,
+                model_name=model_name,
+                message=body.message,
+                current_content=body.current_content,
+                spec_id=body.spec_id,
+            )
+        elif phase_or_document_key == "roadmap":
+            chat_result = run_roadmap_chat_agent(
+                project_id=project_id,
+                user_id=current_user.id,
                 api_key=api_key,
                 provider=provider,
                 model_name=model_name,
                 message=body.message,
                 current_content=body.current_content,
             )
-        elif raw_doc_key == "design":
-            res = run_design_chat_agent(
+        elif phase_or_document_key == "design":
+            chat_result = run_design_chat_agent(
                 project_id=project_id,
                 user_id=current_user.id,
-                access_token=current_user.access_token,
                 api_key=api_key,
                 provider=provider,
                 model_name=model_name,
@@ -492,10 +467,9 @@ def project_phase_chat(
                 spec_id=body.spec_id,
             )
         else:
-            res = run_discovery_chat_agent(
+            chat_result = run_discovery_chat_agent(
                 project_id=project_id,
                 user_id=current_user.id,
-                access_token=current_user.access_token,
                 api_key=api_key,
                 provider=provider,
                 model_name=model_name,
@@ -504,37 +478,38 @@ def project_phase_chat(
             )
 
         # 2. Save agent response to DB
-        raw_proposal = res.get("proposal")
-        proposal_data = raw_proposal if res.get("has_proposal") and isinstance(raw_proposal, dict) else None
+        raw_proposal = chat_result.get("proposal")
+        proposal_data = (
+            raw_proposal if chat_result.get("has_proposal") and isinstance(raw_proposal, dict) else None
+        )
         if proposal_data is not None:
             proposal_data["status"] = "pending"
-            if res.get("downstream_impacts"):
-                proposal_data["downstream_impacts"] = res.get("downstream_impacts")
-        elif res.get("has_proposal") and not isinstance(raw_proposal, dict):
-            res["has_proposal"] = False
-            res["proposal"] = None
-        if not proposal_data and res.get("architecture_alert"):
-            proposal_data = {"architecture_alert": res.get("architecture_alert")}
+            if chat_result.get("downstream_impacts"):
+                proposal_data["downstream_impacts"] = chat_result.get("downstream_impacts")
+        elif chat_result.get("has_proposal") and not isinstance(raw_proposal, dict):
+            chat_result["has_proposal"] = False
+            chat_result["proposal"] = None
+        if not proposal_data and chat_result.get("architecture_alert"):
+            proposal_data = {"architecture_alert": chat_result.get("architecture_alert")}
 
         saved_msg = save_chat_message_to_db(
-            access_token=current_user.access_token,
             user_id=current_user.id,
             project_id=project_id,
-            doc_key=raw_doc_key,
+            doc_key=phase_or_document_key,
             spec_id=body.spec_id,
             role="agent",
-            agent_name=f"Asistente de {raw_doc_key.capitalize()}",
-            message_text=res.get("reply_text", ""),
+            agent_name=f"Asistente de {phase_or_document_key.capitalize()}",
+            message_text=chat_result.get("reply_text", ""),
             proposal_json=proposal_data,
         )
 
-        if saved_msg and res.get("has_proposal") and isinstance(res.get("proposal"), dict):
+        if saved_msg and chat_result.get("has_proposal") and isinstance(chat_result.get("proposal"), dict):
             msg_id = str(saved_msg.get("id"))
-            res["proposal"]["id"] = msg_id
-            res["proposal"]["message_id"] = msg_id
-            res["proposal"]["status"] = "pending"
+            chat_result["proposal"]["id"] = msg_id
+            chat_result["proposal"]["message_id"] = msg_id
+            chat_result["proposal"]["status"] = "pending"
 
-        return res
+        return chat_result
     except HTTPException:
         raise
     except Exception as e:
@@ -543,7 +518,6 @@ def project_phase_chat(
 
 
 @router.post("/projects/{project_id}/chat/stream")
-@router.post("/agents/projects/{project_id}/chat/stream")
 @rate_limit("15/minute")
 async def project_phase_chat_stream(
     project_id: str,
@@ -556,24 +530,19 @@ async def project_phase_chat_stream(
     if body and body.spec_id:
         await asyncio.to_thread(
             _assert_phase_writable,
-            current_user.access_token,
             project_id,
-            body.doc_key or "overview",
             body.spec_id,
         )
-    keys = await asyncio.to_thread(
-        ApiKeysService().get_keys, current_user.access_token, current_user.id
-    )
+    keys = await asyncio.to_thread(ApiKeysService().get_keys, current_user.id)
     configs = await asyncio.to_thread(
         AgentConfigService().get_or_default,
-        current_user.access_token,
         current_user.id,
         project_id,
     )
 
-    raw_doc_key = body.doc_key if body and body.doc_key else "discovery"
-    stage_key = to_agent_slot_stage_key(raw_doc_key)
-    slot_key = f"{stage_key}.creator"
+    phase_or_document_key = body.doc_key if body and body.doc_key else "discovery"
+    slot_prefix = to_agent_slot_stage_key(phase_or_document_key)
+    slot_key = f"{slot_prefix}.creator"
     chat_slot = configs.get("chat", {})
     creator_slot = configs.get(slot_key, {})
     slot_config = (
@@ -592,10 +561,9 @@ async def project_phase_chat_stream(
     # 1. Save user message to DB without blocking the event loop
     await asyncio.to_thread(
         save_chat_message_to_db,
-        access_token=current_user.access_token,
         user_id=current_user.id,
         project_id=project_id,
-        doc_key=raw_doc_key,
+        doc_key=phase_or_document_key,
         spec_id=body.spec_id,
         role="user",
         agent_name=None,
@@ -605,10 +573,9 @@ async def project_phase_chat_stream(
     async def sse_generator():
         try:
             async for ev in stream_chat_agent(
-                doc_key=raw_doc_key,
+                doc_key=phase_or_document_key,
                 project_id=project_id,
                 user_id=current_user.id,
-                access_token=current_user.access_token,
                 api_key=api_key,
                 provider=provider,
                 model_name=model_name,
@@ -652,7 +619,6 @@ async def update_message_proposal_status_endpoint(
         assert_project_owner(project_id, current_user.id)
 
     updated = update_chat_message_proposal_status(
-        access_token=current_user.access_token,
         message_id=message_id,
         status=body.status,
         user_id=current_user.id,

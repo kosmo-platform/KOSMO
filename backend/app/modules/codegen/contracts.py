@@ -140,7 +140,7 @@ class ArchitectureContract:
         )
 
 
-def workspace_file_summary(workspace: Path, contract: ArchitectureContract, limit: int = 260) -> str:
+def workspace_file_summary(workspace: Path, limit: int = 260) -> str:
     """Resumen acotado de archivos existentes para el planificador incremental."""
     if not workspace.exists():
         return ""

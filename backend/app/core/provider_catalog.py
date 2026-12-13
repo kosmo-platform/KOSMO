@@ -14,10 +14,6 @@ def default_model_for(provider: str) -> str:
     return ProviderCatalogService.default_model_for(provider)
 
 
-def small_model_for(provider: str) -> str:
-    return ProviderCatalogService.small_model_for(provider)
-
-
 def models_for(provider: str) -> list[str]:
     return ProviderCatalogService.models_for(provider)
 

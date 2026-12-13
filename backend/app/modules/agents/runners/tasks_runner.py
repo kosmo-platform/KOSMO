@@ -25,12 +25,12 @@ logger = logging.getLogger(__name__)
 
 def run_tasks_agent(context: PhaseExecutionContext) -> dict:
     report_progress(context.status_listener, TasksPhaseMessages.PREFETCH_CONTEXT)
-    spec_metadata = read_spec_info(context.access_token, context.project_id, context.spec_id)
-    design_content = read_design_document(context.access_token, context.project_id, context.spec_id)
-    design_files = read_phase_document(context.access_token, context.project_id, "design_files", context.spec_id)
-    requirements_text = read_requirements_document(context.access_token, context.project_id, context.spec_id) or ""
-    overview_text = read_overview_document(context.access_token, context.project_id, context.spec_id) or ""
-    steering_text = read_phase_document(context.access_token, context.project_id, "steering") or DEFAULT_STEERING
+    spec_metadata = read_spec_info(context.project_id, context.spec_id)
+    design_content = read_design_document(context.project_id, context.spec_id)
+    design_files = read_phase_document(context.project_id, "design_files", context.spec_id)
+    requirements_text = read_requirements_document(context.project_id, context.spec_id) or ""
+    overview_text = read_overview_document(context.project_id, context.spec_id) or ""
+    steering_text = read_phase_document(context.project_id, "steering") or DEFAULT_STEERING
 
     if not requirements_text.strip():
         raise ValueError("No se encontraron los requisitos aprobados (formato EARS) necesarios para derivar el plan de tareas técnicas.")
@@ -49,7 +49,6 @@ def run_tasks_agent(context: PhaseExecutionContext) -> dict:
         context=context,
         stage="tasks",
         base_messages=prompt_messages,
-        creator_prompt=context.custom_template,
         reviewer_rubric=context.reviewer_rubric,
         sanitizer_func=strip_markdown_code_fences,
         min_content_length=50,
@@ -63,7 +62,7 @@ def run_tasks_agent(context: PhaseExecutionContext) -> dict:
     )
 
     report_progress(context.status_listener, TasksPhaseMessages.SAVING_TASKS)
-    save_phase_document(context.access_token, context.project_id, "tasks", sanitized_tasks_content, context.spec_id)
+    save_phase_document(context.project_id, "tasks", sanitized_tasks_content, context.spec_id)
 
     report_progress(context.status_listener, TasksPhaseMessages.COMPLETED)
 

@@ -77,10 +77,10 @@ class ProviderCatalogService:
                 )
                 rows = session.scalars(stmt).all()
                 for row in rows:
-                    p = row.provider.lower()
-                    if p not in db_models_by_provider:
-                        db_models_by_provider[p] = []
-                    db_models_by_provider[p].append(
+                    provider_key = row.provider.lower()
+                    if provider_key not in db_models_by_provider:
+                        db_models_by_provider[provider_key] = []
+                    db_models_by_provider[provider_key].append(
                         DiscoveredModel(
                             id=row.model_id,
                             display_name=row.display_name or row.model_id,
@@ -97,10 +97,10 @@ class ProviderCatalogService:
             if discovered:
                 seen: set[str] = set()
                 merged_models: list[str] = []
-                for m in discovered:
-                    if m.id not in seen:
-                        seen.add(m.id)
-                        merged_models.append(m.id)
+                for discovered_model in discovered:
+                    if discovered_model.id not in seen:
+                        seen.add(discovered_model.id)
+                        merged_models.append(discovered_model.id)
                 entry["models"] = merged_models
             else:
                 entry["models"] = []
@@ -108,7 +108,7 @@ class ProviderCatalogService:
             # Dynamic default and small model selection from discovered models
             models = entry.get("models", [])
             if models:
-                insignia_map = {
+                preferred_models_by_provider = {
                     "openai": ["gpt-4o", "gpt-4.1", "gpt-5"],
                     "anthropic": [
                         "claude-sonnet-4-5",
@@ -117,9 +117,13 @@ class ProviderCatalogService:
                     "google": ["gemini-2.5-flash", "gemini-2.0-flash"],
                     "deepseek": ["deepseek-flash", "deepseek-chat", "deepseek-v4-pro", "deepseek-reasoner"],
                 }
-                candidates = insignia_map.get(provider, [])
-                entry["default_model"] = next((c for c in candidates if c in models), models[0])
-                small_candidates = [m for m in models if any(k in m.lower() for k in ("mini", "flash", "haiku", "lite"))]
+                candidates = preferred_models_by_provider.get(provider, [])
+                entry["default_model"] = next((candidate for candidate in candidates if candidate in models), models[0])
+                small_candidates = [
+                    model_name
+                    for model_name in models
+                    if any(keyword in model_name.lower() for keyword in ("mini", "flash", "haiku", "lite"))
+                ]
                 entry["small_model"] = small_candidates[0] if small_candidates else entry["default_model"]
             else:
                 entry["default_model"] = ""
@@ -127,32 +131,36 @@ class ProviderCatalogService:
 
             # Enriquecer metadata de cada modelo descubierto con tarifas L1/L2 (sin latencia HTTP)
             details: dict[str, dict[str, Any]] = {}
-            discovered_by_id = {m.id: m for m in discovered}
+            discovered_by_id = {discovered_model.id: discovered_model for discovered_model in discovered}
             opencode_models: list[str] = []
-            for m_id in entry.get("models", []):
-                disc = discovered_by_id.get(m_id)
+            for model_id in entry.get("models", []):
+                discovered_entry = discovered_by_id.get(model_id)
                 is_reasoning = (
-                    disc.is_reasoning
-                    if disc is not None
-                    else any(k in m_id.lower() for k in ("o1", "o3", "reasoner", "opus"))
+                    discovered_entry.is_reasoning
+                    if discovered_entry is not None
+                    else any(keyword in model_id.lower() for keyword in ("o1", "o3", "reasoner", "opus"))
                 )
                 opencode_supported = (
-                    PricingCatalogService.is_opencode_supported(provider, m_id)
+                    PricingCatalogService.is_opencode_supported(provider, model_id)
                     if provider != "github"
                     else False
                 )
                 model_detail: dict[str, Any] = {
                     "is_reasoning": is_reasoning,
-                    "display_name": (disc.display_name if disc and disc.display_name else m_id),
+                    "display_name": (
+                        discovered_entry.display_name
+                        if discovered_entry and discovered_entry.display_name
+                        else model_id
+                    ),
                     "opencode_supported": opencode_supported,
-                    "code_limited": PricingCatalogService.is_code_limited(provider, m_id),
+                    "code_limited": PricingCatalogService.is_code_limited(provider, model_id),
                 }
-                rate = PricingCatalogService.get_rate(provider, m_id, allow_miss_refresh=False)
+                rate = PricingCatalogService.get_rate(provider, model_id, allow_miss_refresh=False)
                 if rate is not None:
                     model_detail.update(rate.to_model_details())
-                details[m_id] = model_detail
+                details[model_id] = model_detail
                 if opencode_supported:
-                    opencode_models.append(m_id)
+                    opencode_models.append(model_id)
             entry["model_details"] = details
             entry["is_llm"] = bool(entry.get("is_llm", provider != "github"))
             if "billing_url" not in entry:
@@ -161,11 +169,13 @@ class ProviderCatalogService:
                 entry["opencode_models"] = opencode_models
                 if opencode_models:
                     preferred_opencode = [
-                        m for m in opencode_models if not details.get(m, {}).get("code_limited")
+                        model_name
+                        for model_name in opencode_models
+                        if not details.get(model_name, {}).get("code_limited")
                     ] or opencode_models
-                    opencode_candidates = insignia_map.get(provider, [])
+                    opencode_candidates = preferred_models_by_provider.get(provider, [])
                     entry["opencode_default_model"] = next(
-                        (c for c in opencode_candidates if c in preferred_opencode),
+                        (candidate for candidate in opencode_candidates if candidate in preferred_opencode),
                         preferred_opencode[0],
                     )
                 else:
@@ -188,31 +198,31 @@ class ProviderCatalogService:
         if not models:
             return 0
 
-        p = provider.strip().lower()
+        normalized_provider = provider.strip().lower()
         now = datetime.now(UTC)
         upserted_count = 0
         normalized_models: list[tuple[DiscoveredModel, str, str | None]] = []
-        for m in models:
-            model_id = (m.id or "").strip()[:120]
+        for discovered_model in models:
+            model_id = (discovered_model.id or "").strip()[:120]
             if not model_id:
                 continue
-            display_name = (m.display_name or "").strip()[:150] or None
-            normalized_models.append((m, model_id, display_name))
+            display_name = (discovered_model.display_name or "").strip()[:150] or None
+            normalized_models.append((discovered_model, model_id, display_name))
         if not normalized_models:
             return 0
-        discovered_ids = {mid for _, mid, _ in normalized_models}
+        discovered_ids = {normalized_id for _, normalized_id, _ in normalized_models}
 
         try:
             with get_sync_session() as session:
                 dialect_name = session.bind.dialect.name if session.bind else "postgresql"
 
-                for m, model_id, display_name in normalized_models:
+                for discovered_model, model_id, display_name in normalized_models:
                     payload = {
-                        "provider": p,
+                        "provider": normalized_provider,
                         "model_id": model_id,
                         "display_name": display_name,
-                        "context_window": m.context_window,
-                        "is_reasoning": m.is_reasoning,
+                        "context_window": discovered_model.context_window,
+                        "is_reasoning": discovered_model.is_reasoning,
                         "is_active": True,
                         "last_synced_at": now,
                     }
@@ -254,7 +264,7 @@ class ProviderCatalogService:
                     session.execute(
                         update(ProviderModel)
                         .where(
-                            ProviderModel.provider == p,
+                            ProviderModel.provider == normalized_provider,
                             ProviderModel.is_active.is_(True),
                             ProviderModel.model_id.notin_(discovered_ids),
                         )
@@ -262,15 +272,19 @@ class ProviderCatalogService:
                     )
 
                 session.commit()
-                logger.info("[catalog] Synchronized %d models for provider '%s'", upserted_count, p)
+                logger.info(
+                    "[catalog] Synchronized %d models for provider '%s'",
+                    upserted_count,
+                    normalized_provider,
+                )
         except Exception as exc:
-            logger.error("[catalog] Failed to sync models for provider '%s': %s", p, exc)
+            logger.error("[catalog] Failed to sync models for provider '%s': %s", normalized_provider, exc)
 
         # Si llegaron modelos sin tarifa en caché o expiró el TTL, sincronizar tarifas sin bloquear errores
         try:
             if not os.environ.get("PYTEST_CURRENT_TEST"):
                 PricingCatalogService.refresh_if_needed(
-                    missing_models=[(p, m.id) for m in models],
+                    missing_models=[(normalized_provider, discovered_model.id) for discovered_model in models],
                 )
         except Exception:
             pass
@@ -280,66 +294,71 @@ class ProviderCatalogService:
     @classmethod
     def deactivate_stale_models(cls, provider: str, seen_since: datetime) -> int:
         """Marks active models for `provider` inactive when unseen since `seen_since`."""
-        p = (provider or "").strip().lower()
-        if not p:
+        normalized_provider = (provider or "").strip().lower()
+        if not normalized_provider:
             return 0
         cutoff_utc = seen_since if seen_since.tzinfo is not None else seen_since.replace(tzinfo=UTC)
         try:
             with get_sync_session() as session:
                 dialect_name = session.bind.dialect.name if session.bind else "postgresql"
                 cutoff = cutoff_utc.replace(tzinfo=None) if dialect_name == "sqlite" else cutoff_utc
-                res = session.execute(
+                update_result = session.execute(
                     update(ProviderModel)
                     .where(
-                        ProviderModel.provider == p,
+                        ProviderModel.provider == normalized_provider,
                         ProviderModel.is_active.is_(True),
                         ProviderModel.last_synced_at < cutoff,
                     )
                     .values(is_active=False)
                 )
                 session.commit()
-                deactivated = int(res.rowcount or 0)
+                deactivated = int(update_result.rowcount or 0)
                 if deactivated:
                     logger.info(
                         "[catalog] Deactivated %d stale models for provider '%s' (unseen since %s)",
                         deactivated,
-                        p,
+                        normalized_provider,
                         cutoff.isoformat(),
                     )
                 return deactivated
         except Exception as exc:
-            logger.error("[catalog] Failed to deactivate stale models for '%s': %s", p, exc)
+            logger.error("[catalog] Failed to deactivate stale models for '%s': %s", normalized_provider, exc)
             return 0
 
     @classmethod
     def deactivate_model(cls, provider: str, model_id: str) -> bool:
         """Marks a specific `(provider, model_id)` inactive after confirmed provider deprecation/removal."""
-        p = (provider or "").strip().lower()
-        mid = (model_id or "").strip()[:120]
-        if not p or not mid:
+        normalized_provider = (provider or "").strip().lower()
+        normalized_model_id = (model_id or "").strip()[:120]
+        if not normalized_provider or not normalized_model_id:
             return False
         try:
             with get_sync_session() as session:
-                res = session.execute(
+                update_result = session.execute(
                     update(ProviderModel)
                     .where(
-                        ProviderModel.provider == p,
-                        ProviderModel.model_id == mid,
+                        ProviderModel.provider == normalized_provider,
+                        ProviderModel.model_id == normalized_model_id,
                         ProviderModel.is_active.is_(True),
                     )
                     .values(is_active=False)
                 )
                 session.commit()
-                deactivated = bool(res.rowcount and res.rowcount > 0)
+                deactivated = bool(update_result.rowcount and update_result.rowcount > 0)
                 if deactivated:
                     logger.warning(
                         "[catalog] Marked model '%s/%s' inactive after provider deprecation/removal",
-                        p,
-                        mid,
+                        normalized_provider,
+                        normalized_model_id,
                     )
                 return deactivated
         except Exception as exc:
-            logger.debug("[catalog] Could not deactivate model '%s/%s': %s", p, mid, exc)
+            logger.debug(
+                "[catalog] Could not deactivate model '%s/%s': %s",
+                normalized_provider,
+                normalized_model_id,
+                exc,
+            )
             return False
 
     @classmethod
@@ -350,15 +369,6 @@ class ProviderCatalogService:
             return entry["default_model"]
         models = entry.get("models", []) if entry else []
         return models[0] if models else ""
-
-    @classmethod
-    def small_model_for(cls, provider: str) -> str:
-        full_catalog = cls.get_catalog()
-        entry = full_catalog.get((provider or "").strip().lower())
-        if entry and entry.get("small_model"):
-            return entry["small_model"]
-        models = entry.get("models", []) if entry else []
-        return models[-1] if models else ""
 
     @classmethod
     def models_for(cls, provider: str) -> list[str]:
@@ -397,8 +407,8 @@ class ProviderCatalogService:
     @classmethod
     def resolve_model(cls, provider: str, requested_model: str) -> str:
         """Tolerant model resolver: if requested_model is empty, returns default_model."""
-        p = (provider or "").strip().lower()
-        rm = (requested_model or "").strip()
-        if not rm:
-            return cls.default_model_for(p)
-        return rm
+        normalized_provider = (provider or "").strip().lower()
+        cleaned_model = (requested_model or "").strip()
+        if not cleaned_model:
+            return cls.default_model_for(normalized_provider)
+        return cleaned_model

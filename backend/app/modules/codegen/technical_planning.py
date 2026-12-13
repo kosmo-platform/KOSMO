@@ -72,10 +72,10 @@ _COLD_START_DEFAULT_MODELS: dict[str, str] = {
 
 
 def resolve_code_agent_provider_and_model(
-    access_token: str, user_id: str, project_id: str, api_keys: dict[str, str]
+    user_id: str, project_id: str, api_keys: dict[str, str]
 ) -> tuple[str, str]:
     """Resuelve proveedor y modelo configurados para el slot `code` con fallback al catálogo."""
-    configs = AgentConfigService().get_or_default(access_token, user_id, project_id)
+    configs = AgentConfigService().get_or_default(user_id, project_id)
     slot = configs.get("code") or {}
     provider = (slot.get("provider") or "").strip()
     model = (slot.get("model") or "").strip()
@@ -319,13 +319,11 @@ def generate_technical_contract(
     provider: str,
     model: str,
     api_key: str,
-    architecture_contract: str,
     incremental_context: str,
     validation_errors: list[str] | None = None,
     content_language: str = "es",
 ) -> str | None:
     """Construye prompt completo y sintetiza un contrato técnico monolítico."""
-    del architecture_contract
     contract = ArchitectureContract.for_spec(spec_name, spec_id)
     messages = build_technical_requirements_messages(
         spec_name=spec_name,
@@ -495,7 +493,7 @@ def generate_chunked_technical_contract(
         is_recovery=bool(missing_ids),
     )
     validated_doc, final_issues = validate_technical_requirements_document(
-        json.dumps(merged_doc, ensure_ascii=False), requirements_text, contract
+        json.dumps(merged_doc, ensure_ascii=False), requirements_text
     )
     return (validated_doc or merged_doc), (final_issues or unresolved_issues)
 
@@ -527,7 +525,7 @@ def candidate_planning_models(
     _add_candidate(primary_provider, primary_model)
 
     with contextlib.suppress(Exception):
-        configs = AgentConfigService().get_or_default("", user_id, project_id)
+        configs = AgentConfigService().get_or_default(user_id, project_id)
         for slot_key in (
             "requirements.creator",
             "roadmap.creator",
@@ -556,7 +554,6 @@ def _try_reuse_existing_technical_contract(
     spec_id: str,
     spec_documents: dict[str, Any],
     requirements_text: str,
-    contract: ArchitectureContract,
 ) -> bool:
     """Valida y reutiliza un contrato técnico previo si sigue vigente y no es de recuperación."""
     existing_technical_contract_json = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
@@ -566,7 +563,7 @@ def _try_reuse_existing_technical_contract(
     from app.modules.codegen.technical_requirements import is_recovery_contract
 
     existing_contract_data, contract_validation_errors = validate_technical_requirements_document(
-        existing_technical_contract_json, requirements_text, contract
+        existing_technical_contract_json, requirements_text
     )
     if (
         not contract_validation_errors
@@ -687,7 +684,7 @@ def _generate_monolithic_with_backups(
             or ""
         )
         technical_contract_data, contract_validation_errors = validate_technical_requirements_document(
-            raw_contract_response, requirements_text, contract
+            raw_contract_response, requirements_text
         )
         if not contract_validation_errors:
             break
@@ -713,7 +710,7 @@ def _generate_monolithic_with_backups(
                 or ""
             )
             backup_contract_data, backup_issues = validate_technical_requirements_document(
-                backup_raw_text, requirements_text, contract
+                backup_raw_text, requirements_text
             )
             if backup_contract_data and not backup_issues:
                 technical_contract_data, contract_validation_errors = backup_contract_data, backup_issues
@@ -784,7 +781,7 @@ def _repair_e2e_flows_if_needed(
             or ""
         )
         repaired_contract_data, repaired_issues = validate_technical_requirements_document(
-            repaired_raw, requirements_text, contract
+            repaired_raw, requirements_text
         )
         if repaired_contract_data and not repaired_issues:
             repaired_e2e_issues = sanitize_e2e_ui_flows(
@@ -874,7 +871,6 @@ def ensure_technical_requirements(
         spec_id=spec_id,
         spec_documents=spec_documents,
         requirements_text=requirements_text,
-        contract=contract,
     ):
         return
 
@@ -891,7 +887,7 @@ def ensure_technical_requirements(
     design_classes = str(spec_documents.get("design") or "")
     incremental_context = contract.render_existing_context(specs or [], implemented_spec_ids or set())
     if workspace is not None:
-        incremental_context += workspace_file_summary(workspace, contract)
+        incremental_context += workspace_file_summary(workspace)
     incremental_context += "\n" + build_project_context_from_docs(
         documents,
         specs,
@@ -899,7 +895,6 @@ def ensure_technical_requirements(
         spec_id,
         workspace,
     )
-    architecture_contract = contract.render_for_prompt()
     preamble, req_sections = split_requirement_sections(requirements_text)
     candidates = candidate_planning_models(
         user_id=user_id,
@@ -935,7 +930,6 @@ def ensure_technical_requirements(
         "design_files": design_files,
         "design_classes": design_classes,
         "steering_text": steering_text,
-        "architecture_contract": architecture_contract,
         "incremental_context": incremental_context,
         "content_language": content_language,
     }
@@ -1083,7 +1077,7 @@ def ensure_headless_tasks(
     architecture_contract = contract.render_for_prompt()
     incremental_context = contract.render_existing_context(specs or [], implemented_spec_ids or set())
     if workspace is not None:
-        incremental_context += workspace_file_summary(workspace, contract)
+        incremental_context += workspace_file_summary(workspace)
     incremental_context += "\n" + build_project_context_from_docs(
         documents,
         specs,

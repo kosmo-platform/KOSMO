@@ -352,13 +352,11 @@ class SandboxVerifier:
     def __init__(
         self,
         task: CodegenTask,
-        checks: Sequence[tuple[str, str, list[str]]],
         *,
         network_name: str | None = None,
         extra_environment: dict[str, str] | None = None,
     ) -> None:
         self.task = task
-        self.checks = checks
         self.workspace = task.workspace_dir
         self.network_name = network_name
         self.extra_environment = extra_environment or {}

@@ -56,7 +56,6 @@ class RubricReviewResult(BaseModel):
 class PhaseGraphState(TypedDict):
     stage: str
     base_messages: list[BaseMessage]
-    creator_prompt: str
     reviewer_rubric: str
     current_content: str
     iteration: int
@@ -65,7 +64,6 @@ class PhaseGraphState(TypedDict):
     evaluations: list[dict]
     feedback: str
     status: str
-    error: str | None
     continuation_count: int
     max_continuations: int
     is_truncated: bool
@@ -115,13 +113,13 @@ def _parse_reviewer_json(raw_text: str) -> RubricReviewResult | None:
             raw_criteria = data.get("criteria", [])
             criteria: list[RubricCriterion] = []
             if isinstance(raw_criteria, list):
-                for c in raw_criteria:
-                    if isinstance(c, dict):
+                for criterion in raw_criteria:
+                    if isinstance(criterion, dict):
                         criteria.append(
                             RubricCriterion(
-                                name=str(c.get("name", "Criterio")),
-                                passed=bool(c.get("passed", status == "satisfied")),
-                                gap=str(c.get("gap")) if c.get("gap") else None,
+                                name=str(criterion.get("name", "Criterio")),
+                                passed=bool(criterion.get("passed", status == "satisfied")),
+                                gap=str(criterion.get("gap")) if criterion.get("gap") else None,
                             )
                         )
             return RubricReviewResult(
@@ -143,7 +141,6 @@ def execute_phase_creator_reviewer_graph(
     context: PhaseExecutionContext,
     stage: str,
     base_messages: list[BaseMessage],
-    creator_prompt: str | None = None,
     reviewer_rubric: str | None = None,
     creator_model: Any = None,
     reviewer_model: Any = None,
@@ -393,7 +390,7 @@ def execute_phase_creator_reviewer_graph(
             "iteration": iteration - 1,
             "result": review_result.status,
             "explanation": review_result.explanation,
-            "criteria": [c.model_dump() for c in review_result.criteria],
+            "criteria": [criterion.model_dump() for criterion in review_result.criteria],
         }
 
         report_evaluation(context.evaluation_listener, eval_dict)
@@ -479,7 +476,6 @@ def execute_phase_creator_reviewer_graph(
     initial_state: PhaseGraphState = {
         "stage": stage,
         "base_messages": base_messages,
-        "creator_prompt": creator_prompt or "",
         "reviewer_rubric": rubric_text,
         "current_content": "",
         "iteration": 1,
@@ -488,7 +484,6 @@ def execute_phase_creator_reviewer_graph(
         "evaluations": [],
         "feedback": "",
         "status": "in_progress",
-        "error": None,
         "continuation_count": 0,
         "max_continuations": 4,
         "is_truncated": False,

@@ -57,7 +57,7 @@ el mapeo BD↔GitHub en `GitPanelModal.tsx` y este documento.
 
 ## Codegen (git nativo — backend)
 
-- `prepare_workspace_repo(access_token, user_id, repo_name, branch, workspace_dir) -> bool`:
+- `prepare_workspace_repo(user_id, repo_name, branch, workspace_dir) -> bool`:
   garantiza `.git` en el workspace (clone `--depth 1` si está vacío; `init` + `remote add origin` si
   ya tiene archivos; fetch + reset --mixed a la rama remota conserva sus archivos y su
   historia). Devuelve True si clonó/creó (para el estado SSE "cloning").

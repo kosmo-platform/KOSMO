@@ -587,31 +587,31 @@ def get_project_monitoring_metrics(
     Fetch real-time monitoring telemetry, token metrics, 14-day cost trend,
     and agent usage breakdown for a specific project.
     """
-    p_uuid = project.id
+    project_uuid = project.id
 
     # 1. Fetch raw token usage logs for this project via SQLAlchemy
     with get_sync_session() as session:
         stmt = (
             select(TokenUsageLog)
-            .where(TokenUsageLog.project_id == p_uuid)
+            .where(TokenUsageLog.project_id == project_uuid)
             .order_by(desc(TokenUsageLog.created_at))
         )
         entities = list(session.execute(stmt).scalars().all())
 
     logs: list[dict[str, Any]] = [
         {
-            "input_tokens": e.input_tokens,
-            "output_tokens": e.output_tokens,
-            "input_cost": float(e.input_cost or 0),
-            "output_cost": float(e.output_cost or 0),
-            "total_cost": float(e.total_cost or 0),
-            "stage": e.stage,
-            "agent_role": e.agent_role,
-            "provider": e.provider,
-            "model": e.model,
-            "created_at": e.created_at,
+            "input_tokens": entry.input_tokens,
+            "output_tokens": entry.output_tokens,
+            "input_cost": float(entry.input_cost or 0),
+            "output_cost": float(entry.output_cost or 0),
+            "total_cost": float(entry.total_cost or 0),
+            "stage": entry.stage,
+            "agent_role": entry.agent_role,
+            "provider": entry.provider,
+            "model": entry.model,
+            "created_at": entry.created_at,
         }
-        for e in entities
+        for entry in entities
     ]
 
     return build_project_monitoring_response(logs)

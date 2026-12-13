@@ -60,7 +60,7 @@ class SpecMetadata:
         return getattr(self, key)
 
 
-def read_project_info(access_token: str, project_id: str) -> ProjectMetadata:
+def read_project_info(project_id: str) -> ProjectMetadata:
     try:
         project_uuid = uuid.UUID(project_id)
         with get_sync_session() as session:
@@ -78,38 +78,38 @@ def read_project_info(access_token: str, project_id: str) -> ProjectMetadata:
     return ProjectMetadata()
 
 
-def read_phase_document(access_token: str, project_id: str, doc_key: str, spec_id: str | None = None) -> str | None:
+def read_phase_document(project_id: str, doc_key: str, spec_id: str | None = None) -> str | None:
     return _read_document(project_id, doc_key, spec_id)
 
 
-def read_brief_document(access_token: str, project_id: str) -> str | None:
+def read_brief_document(project_id: str) -> str | None:
     content = _read_document(project_id, "brief", None)
     return sanitize_brief_text(content) if content else content
 
 
-def read_roadmap_document(access_token: str, project_id: str) -> str | None:
+def read_roadmap_document(project_id: str) -> str | None:
     return _read_document(project_id, "roadmap", None)
 
 
-def read_overview_document(access_token: str, project_id: str, spec_id: str | None) -> str | None:
+def read_overview_document(project_id: str, spec_id: str | None) -> str | None:
     if not spec_id:
         return None
     return _read_document(project_id, "overview", spec_id)
 
 
-def read_requirements_document(access_token: str, project_id: str, spec_id: str | None) -> str | None:
+def read_requirements_document(project_id: str, spec_id: str | None) -> str | None:
     if not spec_id:
         return None
     return _read_document(project_id, "requirements", spec_id)
 
 
-def read_design_document(access_token: str, project_id: str, spec_id: str | None) -> str | None:
+def read_design_document(project_id: str, spec_id: str | None) -> str | None:
     if not spec_id:
         return None
     return _read_document(project_id, "design", spec_id)
 
 
-def read_spec_info(access_token: str, project_id: str, spec_id: str | None) -> SpecMetadata:
+def read_spec_info(project_id: str, spec_id: str | None) -> SpecMetadata:
     if not spec_id:
         return SpecMetadata()
     try:
@@ -120,7 +120,7 @@ def read_spec_info(access_token: str, project_id: str, spec_id: str | None) -> S
                 select(Spec).where(Spec.id == spec_uuid, Spec.project_id == project_uuid)
             )
             if spec:
-                dependency_ids = [d.id for d in (spec.dependencies or [])]
+                dependency_ids = [dependency.id for dependency in (spec.dependencies or [])]
                 dependency_names = []
                 if dependency_ids:
                     query = select(Spec.name).where(Spec.id.in_(dependency_ids))
@@ -136,17 +136,17 @@ def read_spec_info(access_token: str, project_id: str, spec_id: str | None) -> S
     return SpecMetadata()
 
 
-def read_specs_list(access_token: str, project_id: str) -> list[dict]:
+def read_specs_list(project_id: str) -> list[dict]:
     try:
         project_uuid = uuid.UUID(project_id)
         with get_sync_session() as session:
             query = select(Spec).where(Spec.project_id == project_uuid).order_by(Spec.position)
             specs = list(session.execute(query).scalars().all())
-            id_name_map = {str(s.id): s.name for s in specs if s.name}
+            id_name_map = {str(spec_row.id): spec_row.name for spec_row in specs if spec_row.name}
             result = []
             for spec in specs:
-                dependencies = [str(d.id) for d in (spec.dependencies or [])]
-                human_dependencies = [id_name_map.get(d, d) for d in dependencies]
+                dependencies = [str(dependency.id) for dependency in (spec.dependencies or [])]
+                human_dependencies = [id_name_map.get(dep_id, dep_id) for dep_id in dependencies]
                 result.append({
                     "id": str(spec.id),
                     "name": spec.name,
@@ -181,7 +181,7 @@ def read_upstream_requirements(project_id: str, spec_id: str | None) -> str:
             ).all())
             if not requirements_list:
                 return "Módulos upstream encontrados, pero aún no tienen requisitos generados."
-            return "\n\n---\n\n".join(r for r in requirements_list if r)
+            return "\n\n---\n\n".join(req_text for req_text in requirements_list if req_text)
     except Exception as error:
         logger.warning("[read_upstream_requirements] Error: %s", error)
         return ""
@@ -233,7 +233,7 @@ def sync_specs_to_db(project_id: str, specs_data: list[dict], *, prune: bool = F
         reconcile_specs(session, project, specs_data, prune=prune)
 
 
-def save_phase_document(access_token: str, project_id: str, doc_key: str, content: str, spec_id: str | None = None) -> None:
+def save_phase_document(project_id: str, doc_key: str, content: str, spec_id: str | None = None) -> None:
     try:
         _save_document(project_id, doc_key, content, spec_id)
     except Exception as error:
@@ -249,6 +249,4 @@ _read_requirements_from_db = read_requirements_document
 _read_design_from_db = read_design_document
 _read_spec_info_from_db = read_spec_info
 _read_specs_from_db = read_specs_list
-_read_upstream_requirements_from_db = read_upstream_requirements
-_sync_specs_to_db = sync_specs_to_db
 

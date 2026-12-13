@@ -25,7 +25,6 @@ def _make_task(workspace: Path, *, tasks_md: str = "") -> CodegenTask:
         retention="keep",
         sync_github=True,
         stack="fastapi-react",
-        prompt="Implement spec",
         provider="openai",
         model="o3",
         api_keys={"openai": "sk-oai"},

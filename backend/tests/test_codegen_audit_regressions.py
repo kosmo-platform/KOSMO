@@ -37,7 +37,6 @@ def _task(workspace: Path, spec_id: str | None = "spec-2", spec_name: str | None
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="openai",
         model="gpt-5.4",
         api_keys={"openai": "sk-secret-value"},
@@ -482,7 +481,6 @@ def test_postgres_sandbox_uses_separate_psql_flags_and_verifier_still_runs_when_
 
 
 def test_acceptance_criteria_test_count_ui_obligations_and_subroute_parity(tmp_path: Path) -> None:
-    from app.modules.codegen.contracts import ArchitectureContract
     from app.modules.codegen.technical_requirements import (
         validate_technical_requirements_document as validate_tr,
     )
@@ -494,7 +492,6 @@ def test_acceptance_criteria_test_count_ui_obligations_and_subroute_parity(tmp_p
         "2. When sincronice directorio.\n"
         "3. If un dato falla en el lote.\n"
     )
-    contract = ArchitectureContract.for_spec("Usuarios", "spec-1")
     incomplete_json = json.dumps(
         {
             "module": "usuarios",
@@ -510,7 +507,7 @@ def test_acceptance_criteria_test_count_ui_obligations_and_subroute_parity(tmp_p
             "ui": {"routes": ["/users"], "flows": []},
         }
     )
-    _val, issues = validate_tr(incomplete_json, reqs, contract)
+    _val, issues = validate_tr(incomplete_json, reqs)
     joined = "\n".join(issues)
     assert "criterios en 'acceptance_criteria'" in joined
     assert "ui_obligations" in joined
@@ -804,7 +801,6 @@ def test_invoke_with_continuation_stitches_truncated_json_cleanly() -> None:
 
 
 def test_chunked_technical_requirements_handles_8_reqs_and_partial_recovery(tmp_path: Path) -> None:
-    from app.modules.codegen.contracts import ArchitectureContract
     from app.modules.codegen.technical_requirements import (
         chunk_requirement_sections,
         split_requirement_sections,
@@ -876,7 +872,7 @@ def test_chunked_technical_requirements_handles_8_reqs_and_partial_recovery(tmp_
 
     assert docs["specs"][spec_id]["technical_requirements_valid"] is True
     saved_tr = docs["specs"][spec_id]["technical_requirements"]
-    parsed_tr, issues = validate_tr(saved_tr, reqs_md, ArchitectureContract.for_spec("Tutorias", spec_id))
+    parsed_tr, issues = validate_tr(saved_tr, reqs_md)
     assert issues == []
     assert parsed_tr is not None
     assert [r["id"] for r in parsed_tr["requirements"]] == [f"REQ-{i:02d}" for i in range(1, 9)]

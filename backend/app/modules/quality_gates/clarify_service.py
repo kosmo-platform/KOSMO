@@ -46,14 +46,10 @@ def _normalize_doc_key(doc_key: str) -> str:
 
 
 def handle_clarify_turn(
-    access_token: str,
     user_id: str,
     project_id: str,
     doc_key: str,
     spec_id: str | None = None,
-    answer: str | None = None,
-    skip: bool = False,
-    finish_early: bool = False,
     provider: str = "openai",
     model_name: str = "gpt-4o",
     api_key: str = "",
@@ -64,21 +60,21 @@ def handle_clarify_turn(
     can answer/omit/navigate instantly with zero latency.
     """
     real_doc_key = _normalize_doc_key(doc_key)
-    p_uuid = uuid.UUID(project_id)
-    s_uuid = uuid.UUID(spec_id) if spec_id else None
+    project_uuid = uuid.UUID(project_id)
+    spec_uuid = uuid.UUID(spec_id) if spec_id else None
 
     # 1. Fetch or initialize active session
     with get_sync_session() as session:
         stmt = (
             select(ClarifySession)
             .where(
-                ClarifySession.project_id == p_uuid,
+                ClarifySession.project_id == project_uuid,
                 ClarifySession.doc_key.in_([doc_key, real_doc_key]),
                 ClarifySession.status == "active",
             )
         )
-        if s_uuid:
-            stmt = stmt.where(ClarifySession.spec_id == s_uuid)
+        if spec_uuid:
+            stmt = stmt.where(ClarifySession.spec_id == spec_uuid)
         else:
             stmt = stmt.where(ClarifySession.spec_id.is_(None))
 
@@ -88,8 +84,8 @@ def handle_clarify_turn(
         if not session_row:
             # Create new active session
             session_row = ClarifySession(
-                project_id=p_uuid,
-                spec_id=s_uuid,
+                project_id=project_uuid,
+                spec_id=spec_uuid,
                 doc_key=real_doc_key,
                 status="active",
                 questions_asked=0,
@@ -115,7 +111,7 @@ def handle_clarify_turn(
 
     # If questions have already been generated in this session, return them immediately (0ms latency!)
     if history_data and len(history_data) > 0:
-        parsed_history = [ClarifyQuestion(**h) for h in history_data]
+        parsed_history = [ClarifyQuestion(**history_item) for history_item in history_data]
         return ClarifySessionResponse(
             id=session_id,
             project_id=project_id,
@@ -134,7 +130,7 @@ def handle_clarify_turn(
         )
 
     # 2. Generate all clarification questions in a single LLM call
-    ctx = build_quality_gates_context(access_token, project_id, real_doc_key, spec_id)
+    ctx = build_quality_gates_context(project_id, real_doc_key, spec_id)
     formatted_context = ctx.to_formatted_context(skill_type="clarify")
 
     # Fetch previously answered questions from past sessions in this project and doc_key
@@ -142,9 +138,9 @@ def handle_clarify_turn(
         past_stmt = (
             select(ClarifySession.history)
             .where(
-                ClarifySession.project_id == p_uuid,
+                ClarifySession.project_id == project_uuid,
                 ClarifySession.doc_key.in_([doc_key, real_doc_key]),
-                ClarifySession.spec_id == s_uuid if s_uuid else ClarifySession.spec_id.is_(None),
+                ClarifySession.spec_id == spec_uuid if spec_uuid else ClarifySession.spec_id.is_(None),
             )
             .order_by(desc(ClarifySession.updated_at))
             .limit(5)
@@ -152,12 +148,12 @@ def handle_clarify_turn(
         past_rows = list(session.execute(past_stmt).scalars().all())
 
     previously_resolved = []
-    for h_list in past_rows:
-        for h in h_list or []:
-            if isinstance(h, dict) and h.get("status") == "answered" and h.get("user_answer"):
-                q_text = h.get("question", "")
-                ans_text = h.get("user_answer", "")
-                cat = h.get("category", "General")
+    for history_entries in past_rows:
+        for history_item in history_entries or []:
+            if isinstance(history_item, dict) and history_item.get("status") == "answered" and history_item.get("user_answer"):
+                q_text = history_item.get("question", "")
+                ans_text = history_item.get("user_answer", "")
+                cat = history_item.get("category", "General")
                 previously_resolved.append(
                     f"- [{cat}] {q_text} -> Decisión adoptada: {ans_text}"
                 )
@@ -202,20 +198,19 @@ def handle_clarify_turn(
         HumanMessage(content=user_prompt),
     ]
 
-    res = resolved_model.invoke(messages)
+    model_response = resolved_model.invoke(messages)
     _log_chat_token_usage(
         project_id,
         user_id,
-        access_token,
         provider,
         model_name,
         f"Clarify:{real_doc_key}",
         user_prompt,
-        res,
+        model_response,
         agent_role="Aclarar (Preguntas)",
     )
 
-    content_text = extract_response_text(res)
+    content_text = extract_response_text(model_response)
     parsed = parse_quality_gates_json(content_text)
     if not isinstance(parsed, dict) or (
         "questions" not in parsed
@@ -251,13 +246,13 @@ def handle_clarify_turn(
                         continue
 
                     opts = []
-                    for o in q_dict.get("options", []):
-                        if isinstance(o, dict):
+                    for option_item in q_dict.get("options", []):
+                        if isinstance(option_item, dict):
                             opts.append(
                                 ClarifyOption(
-                                    id=str(o.get("id", "A")),
-                                    label=str(o.get("label", "")),
-                                    description=str(o.get("description", "")),
+                                    id=str(option_item.get("id", "A")),
+                                    label=str(option_item.get("label", "")),
+                                    description=str(option_item.get("description", "")),
                                 )
                             )
 
@@ -291,7 +286,7 @@ def handle_clarify_turn(
                     )
 
     # 3. Save questions into session row in database via SQLAlchemy
-    saved_history = [q.model_dump() for q in generated_questions]
+    saved_history = [question.model_dump() for question in generated_questions]
     with get_sync_session() as session:
         session_entity = session.get(ClarifySession, uuid.UUID(session_id))
         if session_entity:
@@ -327,37 +322,35 @@ def handle_clarify_turn(
 
 
 def reset_clarify_session(
-    access_token: str,
     project_id: str,
     doc_key: str,
     spec_id: str | None = None,
 ) -> bool:
     """Cancels any active or completed clarification session so a new one can be started."""
     real_doc_key = _normalize_doc_key(doc_key)
-    p_uuid = uuid.UUID(project_id)
-    s_uuid = uuid.UUID(spec_id) if spec_id else None
+    project_uuid = uuid.UUID(project_id)
+    spec_uuid = uuid.UUID(spec_id) if spec_id else None
 
     with get_sync_session() as session:
         stmt = select(ClarifySession).where(
-            ClarifySession.project_id == p_uuid,
+            ClarifySession.project_id == project_uuid,
             ClarifySession.doc_key.in_([doc_key, real_doc_key]),
             ClarifySession.status.in_(["active", "completed"]),
         )
-        if s_uuid:
-            stmt = stmt.where(ClarifySession.spec_id == s_uuid)
+        if spec_uuid:
+            stmt = stmt.where(ClarifySession.spec_id == spec_uuid)
         else:
             stmt = stmt.where(ClarifySession.spec_id.is_(None))
 
         rows = list(session.execute(stmt).scalars().all())
-        for r in rows:
-            r.status = "cancelled"
-            r.updated_at = datetime.now(UTC)
+        for session_record in rows:
+            session_record.status = "cancelled"
+            session_record.updated_at = datetime.now(UTC)
 
     return True
 
 
 def apply_clarify_batch_proposals(
-    access_token: str,
     project_id: str,
     session_id: str,
     doc_key: str,
@@ -374,19 +367,19 @@ def apply_clarify_batch_proposals(
     using an intelligent LLM rewrite, ensuring seamless cohesion without awkward footer blocks.
     """
     real_doc_key = _normalize_doc_key(doc_key)
-    p_uuid = uuid.UUID(project_id)
-    s_uuid = uuid.UUID(spec_id) if spec_id else None
-    sess_uuid = uuid.UUID(session_id)
+    project_uuid = uuid.UUID(project_id)
+    spec_uuid = uuid.UUID(spec_id) if spec_id else None
+    session_uuid = uuid.UUID(session_id)
 
     with get_sync_session() as session:
         session_entity = session.scalar(
             select(ClarifySession).where(
-                ClarifySession.id == sess_uuid,
-                ClarifySession.project_id == p_uuid,
+                ClarifySession.id == session_uuid,
+                ClarifySession.project_id == project_uuid,
                 ClarifySession.doc_key.in_([doc_key, real_doc_key]),
             )
         )
-        if not session_entity or session_entity.spec_id != s_uuid:
+        if not session_entity or session_entity.spec_id != spec_uuid:
             raise HTTPException(status_code=404, detail="Sesión de Clarify no encontrada")
 
         history_raw = session_entity.history or []
@@ -397,11 +390,11 @@ def apply_clarify_batch_proposals(
 
         # Read current doc content
         stmt = select(Document).where(
-            Document.project_id == p_uuid,
+            Document.project_id == project_uuid,
             Document.doc_key == real_doc_key,
         )
-        if s_uuid:
-            stmt = stmt.where(Document.spec_id == s_uuid)
+        if spec_uuid:
+            stmt = stmt.where(Document.spec_id == spec_uuid)
         else:
             stmt = stmt.where(Document.spec_id.is_(None))
 
@@ -443,7 +436,7 @@ def apply_clarify_batch_proposals(
         raise HTTPException(status_code=400, detail="clarify_remediation_unsupported_doc_key")
 
     if applied_count > 0 and current_content and real_doc_key not in ("specs", "design"):
-        ctx = build_quality_gates_context(access_token, project_id, real_doc_key, spec_id)
+        ctx = build_quality_gates_context(project_id, real_doc_key, spec_id)
         system_instruction = get_canonical_integration_prompt("clarify", real_doc_key)
 
         decisions_block = "\n".join(applied_changes_summary)
@@ -457,10 +450,9 @@ def apply_clarify_batch_proposals(
         )
 
         current_content = invoke_document_integration_llm(
-            access_token=access_token,
             user_id=user_id,
             project_id=project_id,
-            raw_doc_key=ctx.doc_key,
+            phase_or_document_key=ctx.doc_key,
             normalized_doc_key=real_doc_key,
             content_language=ctx.content_language,
             provider=provider,
@@ -482,8 +474,8 @@ def apply_clarify_batch_proposals(
         if applied_count > 0 and real_doc_key != "specs":
             save_integrated_document_if_unchanged(
                 session,
-                project_uuid=p_uuid,
-                spec_uuid=s_uuid,
+                project_uuid=project_uuid,
+                spec_uuid=spec_uuid,
                 normalized_doc_key=real_doc_key,
                 original_content=original_content,
                 updated_content=current_content,
@@ -492,12 +484,12 @@ def apply_clarify_batch_proposals(
         # Update session
         session_entity = session.scalar(
             select(ClarifySession).where(
-                ClarifySession.id == sess_uuid,
-                ClarifySession.project_id == p_uuid,
+                ClarifySession.id == session_uuid,
+                ClarifySession.project_id == project_uuid,
                 ClarifySession.doc_key.in_([doc_key, real_doc_key]),
             )
         )
-        if session_entity and session_entity.spec_id == s_uuid:
+        if session_entity and session_entity.spec_id == spec_uuid:
             session_entity.status = "completed"
             session_entity.history = updated_history
             session_entity.updated_at = datetime.now(UTC)
@@ -506,7 +498,7 @@ def apply_clarify_batch_proposals(
         else:
             session_updated_at = str(datetime.now(UTC))
 
-    parsed_history = [ClarifyQuestion(**h) for h in updated_history]
+    parsed_history = [ClarifyQuestion(**history_item) for history_item in updated_history]
     return ClarifySessionResponse(
         id=str(session_id),
         project_id=project_id,

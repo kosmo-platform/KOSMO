@@ -176,7 +176,7 @@ def test_candidate_planning_models_skips_inactive_catalog_models(monkeypatch):
     monkeypatch.setattr("app.modules.codegen.technical_planning.models_for", lambda p: ["gpt-4o", "gpt-4.1"] if p == "openai" else [])
     monkeypatch.setattr(
         "app.modules.agents.config_service.AgentConfigService.get_or_default",
-        lambda self, token, uid, pid: {
+        lambda self, uid, pid: {
             "requirements.creator": {"provider": "openai", "model": "o3-mini"},
             "overview.creator": {"provider": "openai", "model": "gpt-4.1"},
         },

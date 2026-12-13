@@ -32,7 +32,7 @@ def run_specs_agent(context: PhaseExecutionContext) -> dict:
     token_tracker = create_phase_token_tracker(context, stage=SpecsPhaseMessages.STAGE, agent_role=SpecsPhaseMessages.ROLE)
 
     report_progress(context.status_listener, SpecsPhaseMessages.LOADING_ROADMAP)
-    roadmap_content = read_roadmap_document(context.access_token, context.project_id) or ""
+    roadmap_content = read_roadmap_document(context.project_id) or ""
 
     if not roadmap_content.strip():
         raise ValueError(SpecsPhaseMessages.MISSING_ROADMAP_ERROR)
@@ -59,7 +59,7 @@ def run_specs_agent(context: PhaseExecutionContext) -> dict:
     report_progress(context.status_listener, SpecsPhaseMessages.PERSISTING_SPECS)
     sync_specs_to_db(context.project_id, parsed_specs)
 
-    persisted_specs = read_specs_list(context.access_token, context.project_id)
+    persisted_specs = read_specs_list(context.project_id)
     specs_evaluation = build_specs_verification_summary()
     report_evaluation(context.evaluation_listener, specs_evaluation)
     report_progress(context.status_listener, SpecsPhaseMessages.COMPLETED)

@@ -297,8 +297,7 @@ class ApiKeysService:
             session.add(ApiKey(user_id=user_uuid, encrypted_keys=encrypted_keys_payload))
         session.flush()
 
-    def get_keys(self, access_token: str, user_id: str) -> dict[str, str]:
-        del access_token
+    def get_keys(self, user_id: str) -> dict[str, str]:
         user_uuid = uuid.UUID(user_id)
         with get_sync_session() as session:
             api_key_row = session.get(ApiKey, user_uuid)
@@ -329,8 +328,7 @@ class ApiKeysService:
                 return None
             return decrypt_keys(row.encrypted_keys, user_id=user_id).get(provider) or None
 
-    def save_key(self, access_token: str, user_id: str, provider: str, api_key: str) -> dict[str, str]:
-        del access_token
+    def save_key(self, user_id: str, provider: str, api_key: str) -> dict[str, str]:
         if provider not in VALID_PROVIDERS:
             raise http_error(f"Proveedor no soportado: {provider}", status_code=400)
 
@@ -364,8 +362,7 @@ class ApiKeysService:
             for provider_name, secret_value in decrypted_keys.items()
         }
 
-    def delete_key(self, access_token: str, user_id: str, provider: str) -> dict[str, str]:
-        del access_token
+    def delete_key(self, user_id: str, provider: str) -> dict[str, str]:
         if provider not in VALID_PROVIDERS:
             raise http_error("Proveedor no soportado", status_code=400)
         user_uuid = uuid.UUID(user_id)
@@ -411,17 +408,15 @@ class ApiKeysService:
             return False, f"Proveedor no soportado: {provider}"
         return _validate_provider_api_key(provider, api_key, sync_catalog=False)
 
-    def test_saved_key(
-        self, access_token: str, user_id: str, provider: str
-    ) -> tuple[bool, str | None]:
-        decrypted_keys = self.get_keys(access_token, user_id)
+    def test_saved_key(self, user_id: str, provider: str) -> tuple[bool, str | None]:
+        decrypted_keys = self.get_keys(user_id)
         saved_api_key = decrypted_keys.get(provider, "")
         if not saved_api_key:
             return False, "No hay API Key guardada para este proveedor"
         return _validate_provider_api_key(provider, saved_api_key)
 
-    def reveal_key(self, access_token: str, user_id: str, provider: str) -> str:
-        decrypted_keys = self.get_keys(access_token, user_id)
+    def reveal_key(self, user_id: str, provider: str) -> str:
+        decrypted_keys = self.get_keys(user_id)
         saved_api_key = decrypted_keys.get(provider, "")
         if not saved_api_key:
             raise http_error("No hay API Key guardada para este proveedor", status_code=404)

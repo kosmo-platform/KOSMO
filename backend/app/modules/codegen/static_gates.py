@@ -781,21 +781,21 @@ def password_minimum_issue(root: Path) -> str | None:
         return None
 
     has_strong_schema = any(
-        has_val or (min_len is not None and min_len >= 8)
-        for _rel, _line, _cls, exempt, min_len, has_val in candidates
+        has_validator or (min_length is not None and min_length >= 8)
+        for _rel, _line, _cls, exempt, min_length, has_validator in candidates
         if not exempt
     )
 
-    for rel, lineno, cls_name, exempt, min_len, has_val in candidates:
-        if has_val or (min_len is not None and min_len >= 8):
+    for relative_path, lineno, cls_name, exempt, min_length, has_validator in candidates:
+        if has_validator or (min_length is not None and min_length >= 8):
             continue
-        if exempt and has_strong_schema and min_len is None:
+        if exempt and has_strong_schema and min_length is None:
             continue
-        if exempt and has_strong_schema and min_len is not None and min_len < 8:
+        if exempt and has_strong_schema and min_length is not None and min_length < 8:
             # Si ya existe un schema fuerte de registro/creación y este es Login/Update, permitirlo.
             continue
         return (
-            f"{rel}:{lineno} (clase {cls_name}): el campo password no exige mínimo de 8 caracteres "
+            f"{relative_path}:{lineno} (clase {cls_name}): el campo password no exige mínimo de 8 caracteres "
             "en Pydantic (usa `password: str = Field(..., min_length=8)`)."
         )
     return None
@@ -970,12 +970,12 @@ def _pydantic_column_length_issues(root: Path) -> list[str]:
         if not text:
             continue
         mod_cols = col_lengths_by_mod.setdefault(model_file.parent, {})
-        for m in re.finditer(
+        for match in re.finditer(
             r"^\s*([a-zA-Z_]\w*)\s*=\s*(?:mapped_column|Column)\([^)]*\bString\(\s*(\d+)\s*\)",
             text,
             re.MULTILINE,
         ):
-            mod_cols[m.group(1)] = int(m.group(2))
+            mod_cols[match.group(1)] = int(match.group(2))
     if not col_lengths_by_mod:
         return []
 
@@ -1478,9 +1478,11 @@ def _node_env_issues(workspace: Path) -> list[str]:
             )
     setup_candidates = (
         [
-            p
-            for p in (frontend_root / "src").rglob("*.ts*")
-            if p.is_file() and (p.name == "setup.ts" or "test" in p.parts) and "node_modules" not in p.parts
+            file_path
+            for file_path in (frontend_root / "src").rglob("*.ts*")
+            if file_path.is_file()
+            and (file_path.name == "setup.ts" or "test" in file_path.parts)
+            and "node_modules" not in file_path.parts
         ]
         if (frontend_root / "src").exists()
         else []

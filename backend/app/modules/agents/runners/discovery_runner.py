@@ -19,7 +19,7 @@ def run_discovery_agent(context: PhaseExecutionContext) -> dict:
     chat_model = get_chat_model(context.provider, context.model_name, context.api_key)
 
     report_progress(context.status_listener, DiscoveryPhaseMessages.LOADING_PROJECT_CONTEXT)
-    project_metadata = read_project_info(context.access_token, context.project_id)
+    project_metadata = read_project_info(context.project_id)
 
     prompt_messages = build_discovery_prompt_messages(project_metadata, context.custom_template, content_language=context.content_language)
 
@@ -27,7 +27,6 @@ def run_discovery_agent(context: PhaseExecutionContext) -> dict:
         context=context,
         stage="discovery",
         base_messages=prompt_messages,
-        creator_prompt=context.custom_template,
         reviewer_rubric=context.reviewer_rubric,
         creator_model=chat_model,
         sanitizer_func=sanitize_brief_text,
@@ -42,7 +41,7 @@ def run_discovery_agent(context: PhaseExecutionContext) -> dict:
     )
 
     report_progress(context.status_listener, DiscoveryPhaseMessages.SAVING_BRIEF)
-    save_phase_document(context.access_token, context.project_id, "brief", sanitized_brief_content)
+    save_phase_document(context.project_id, "brief", sanitized_brief_content)
 
     report_progress(context.status_listener, DiscoveryPhaseMessages.COMPLETED)
 

@@ -93,7 +93,6 @@ class CodegenTask:
     retention: str
     sync_github: bool
     stack: str
-    prompt: str
     provider: str
     model: str
     api_keys: dict[str, str]

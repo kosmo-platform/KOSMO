@@ -23,9 +23,9 @@ logger = logging.getLogger(__name__)
 
 def run_requirements_agent(context: PhaseExecutionContext) -> dict:
     report_progress(context.status_listener, RequirementsPhaseMessages.PREFETCH_CONTEXT)
-    spec_metadata = read_spec_info(context.access_token, context.project_id, context.spec_id)
-    overview_text = read_overview_document(context.access_token, context.project_id, context.spec_id) or "" if context.spec_id else ""
-    steering_text = read_phase_document(context.access_token, context.project_id, "steering") or DEFAULT_STEERING
+    spec_metadata = read_spec_info(context.project_id, context.spec_id)
+    overview_text = read_overview_document(context.project_id, context.spec_id) or "" if context.spec_id else ""
+    steering_text = read_phase_document(context.project_id, "steering") or DEFAULT_STEERING
     upstream_requirements = read_upstream_requirements(context.project_id, context.spec_id)
 
     if not overview_text.strip():
@@ -39,7 +39,6 @@ def run_requirements_agent(context: PhaseExecutionContext) -> dict:
         context=context,
         stage="requirements",
         base_messages=prompt_messages,
-        creator_prompt=context.custom_template,
         reviewer_rubric=context.reviewer_rubric,
         sanitizer_func=strip_markdown_code_fences,
         min_content_length=50,
@@ -53,7 +52,7 @@ def run_requirements_agent(context: PhaseExecutionContext) -> dict:
     )
 
     report_progress(context.status_listener, RequirementsPhaseMessages.SAVING_REQUIREMENTS)
-    save_phase_document(context.access_token, context.project_id, "requirements", sanitized_requirements_content, context.spec_id)
+    save_phase_document(context.project_id, "requirements", sanitized_requirements_content, context.spec_id)
 
     report_progress(context.status_listener, RequirementsPhaseMessages.COMPLETED)
 

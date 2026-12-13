@@ -49,7 +49,7 @@ class LocalAuthProvider(BaseAuthProvider):
                     select(Profile).where(Profile.email == email)
                 ).scalar_one_or_none()
 
-                hashed_pw = bcrypt.hashpw(
+                hashed_password = bcrypt.hashpw(
                     payload.password.encode("utf-8"), bcrypt.gensalt()
                 ).decode("utf-8")
 
@@ -59,7 +59,7 @@ class LocalAuthProvider(BaseAuthProvider):
                     user = User(
                         id=user_id,
                         email=email,
-                        hashed_password=hashed_pw,
+                        hashed_password=hashed_password,
                         role=existing_profile.role or "user",
                         is_active=True,
                     )
@@ -72,7 +72,7 @@ class LocalAuthProvider(BaseAuthProvider):
                     user = User(
                         id=user_id,
                         email=email,
-                        hashed_password=hashed_pw,
+                        hashed_password=hashed_password,
                         role="user",
                         is_active=True,
                     )

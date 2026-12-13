@@ -175,8 +175,8 @@ def compact_design_classes_for_prompt(raw_design: str | None) -> str:
             if not name:
                 continue
             elem_type = elem.get("type", "Class")
-            attrs = [str(a) for a in elem.get("attributes", []) if a]
-            methods = [str(m) for m in elem.get("methods", []) if m]
+            attrs = [str(attr) for attr in elem.get("attributes", []) if attr]
+            methods = [str(method) for method in elem.get("methods", []) if method]
 
             detail = f"- **{name}** ({elem_type})"
             lines.append(detail)
@@ -210,8 +210,8 @@ def compact_design_classes_for_prompt(raw_design: str | None) -> str:
             name = cls.get("name")
             if not name:
                 continue
-            attrs = [str(a) for a in cls.get("attributes", []) if a]
-            methods = [str(m) for m in cls.get("methods", []) if m]
+            attrs = [str(attr) for attr in cls.get("attributes", []) if attr]
+            methods = [str(method) for method in cls.get("methods", []) if method]
             lines.append(f"- **{name}**")
             if attrs:
                 lines.append(f"  - Atributos: {', '.join(attrs)}")

@@ -371,7 +371,6 @@ def test_build_prompt_surfaces_e2e_observations_and_pass0_manifest_alignment(tmp
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},
@@ -476,7 +475,6 @@ def test_workspace_fingerprint_and_selective_only_e2e_remediation(tmp_path: Path
             retention="keep",
             sync_github=False,
             stack="fastapi-react",
-            prompt="",
             provider="deepseek",
             model="deepseek-flash",
             api_keys={"deepseek": "sk-test"},
@@ -542,7 +540,6 @@ def test_opencode_bash_timeout_and_scoped_test_prompt_rules(tmp_path: Path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="deepseek",
         model="deepseek-flash",
         api_keys={"deepseek": "sk-test"},
@@ -754,7 +751,6 @@ def test_compact_prompt_index_and_clean_pycache_rollback_and_fail_fast_402(tmp_p
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="deepseek",
         model="deepseek-flash",
         api_keys={"deepseek": "sk-test"},
@@ -842,7 +838,7 @@ def test_phase2_backend_fp_skips_backend_on_tsx_only_change_and_checks_order(tmp
 
     from app.modules.codegen import verification_orchestrator
 
-    checks = verification_orchestrator.verification_checks(tmp_path, "full", "spec-1", include_e2e=False)
+    checks = verification_orchestrator.verification_checks(tmp_path, "full", include_e2e=False)
     names = [c[0] for c in checks]
     assert names.index("tsc frontend") < names.index("test frontend")
     test_cmd = next(c[2] for c in checks if c[0] == "test frontend")
@@ -865,7 +861,6 @@ def test_phase2_backend_fp_skips_backend_on_tsx_only_change_and_checks_order(tmp
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="deepseek",
         model="deepseek-flash",
         api_keys={"deepseek": "sk-test"},
@@ -907,7 +902,6 @@ def test_phase4_cross_module_nav_hygiene_and_render_deploy(tmp_path: Path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="deepseek",
         model="deepseek-flash",
         api_keys={},
@@ -1011,7 +1005,7 @@ def test_phase4_cross_module_nav_hygiene_and_render_deploy(tmp_path: Path):
     # 4) _migration_check_command sincroniza TEST_DATABASE_URL y e2e_runner.mjs soporta expect_text sin selector / con value
     from app.modules.codegen import verification_orchestrator
 
-    mig_cmd = " ".join(verification_orchestrator.migration_check_command(tmp_path))
+    mig_cmd = " ".join(verification_orchestrator.migration_check_command())
     assert 'DATABASE_URL="$TEST_DATABASE_URL" "$PY" -m alembic -c alembic.ini upgrade head' in mig_cmd
 
     runner_mjs = (

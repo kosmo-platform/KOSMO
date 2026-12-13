@@ -18,7 +18,6 @@ from sqlalchemy.orm import selectinload
 from app.core.errors import http_error
 from app.core.external_services import GITHUB_API_BASE_URL
 from app.core.git_security import (
-    GIT_ENV_ALLOWLIST,
     build_sanitized_git_environment,
     sanitize_git_workspace,
 )
@@ -56,8 +55,8 @@ class GitHubService:
 
     # ── Status ────────────────────────────────────────────────────────────
 
-    def get_status(self, access_token: str, user_id: str) -> GitHubStatusResponse:
-        keys = self.api_keys_service.get_keys(access_token, user_id)
+    def get_status(self, user_id: str) -> GitHubStatusResponse:
+        keys = self.api_keys_service.get_keys(user_id)
         gh_token = keys.get("github")
         if not gh_token:
             return GitHubStatusResponse(connected=False, error="not_configured")
@@ -76,7 +75,7 @@ class GitHubService:
                     avatar_url=data.get("avatar_url"),
                 )
             if response.status_code == 401:
-                self.api_keys_service.delete_key(access_token, user_id, "github")
+                self.api_keys_service.delete_key(user_id, "github")
                 return GitHubStatusResponse(connected=False, error="not_configured")
             return GitHubStatusResponse(connected=False, error="unknown")
         except Exception:
@@ -84,8 +83,8 @@ class GitHubService:
 
     # ── Repos ─────────────────────────────────────────────────────────────
 
-    def list_repos(self, access_token: str, user_id: str) -> list[GitRepoInfo]:
-        gh_token = self._get_gh_token(access_token, user_id)
+    def list_repos(self, user_id: str) -> list[GitRepoInfo]:
+        gh_token = self._get_gh_token(user_id)
 
         try:
             repos: list[GitRepoInfo] = []
@@ -102,16 +101,14 @@ class GitHubService:
             return repos
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 401:
-                self.api_keys_service.delete_key(access_token, user_id, "github")
+                self.api_keys_service.delete_key(user_id, "github")
                 raise http_error("github_unauthorized: Tu sesión de GitHub OAuth no es válida o expiró. Conéctate nuevamente con OAuth.", status_code=401) from e
             raise http_error(f"Error fetching repositories: {e!s}", status_code=500) from e
         except Exception as e:
             raise http_error(f"Error fetching repositories: {e!s}", status_code=500) from e
 
-    def create_repo(
-        self, access_token: str, user_id: str, name: str, description: str
-    ) -> GitRepoInfo:
-        gh_token = self._get_gh_token(access_token, user_id)
+    def create_repo(self, user_id: str, name: str, description: str) -> GitRepoInfo:
+        gh_token = self._get_gh_token(user_id)
 
         try:
             response = httpx.post(
@@ -141,18 +138,18 @@ class GitHubService:
 
     # ── Validation ────────────────────────────────────────────────────────
 
-    def validate_repo(self, access_token: str, user_id: str, repo_name: str) -> GitRepoInfo:
+    def validate_repo(self, user_id: str, repo_name: str) -> GitRepoInfo:
         """Verify the GitHub access token is valid and the repo exists and is accessible.
 
         Raises typed HTTP errors: pat_not_configured, pat_invalid, pat_scopes_missing,
         repo_not_found, repo_forbidden.
         """
-        gh_token = self._get_gh_token(access_token, user_id)
+        gh_token = self._get_gh_token(user_id)
         headers = {**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"}
 
         user_resp = httpx.get(f"{GITHUB_API}/user", headers=headers, timeout=10.0)
         if user_resp.status_code == 401:
-            self.api_keys_service.delete_key(access_token, user_id, "github")
+            self.api_keys_service.delete_key(user_id, "github")
             raise http_error("github_unauthorized: Tu sesión de GitHub OAuth no es válida o expiró", status_code=401)
         if user_resp.status_code != 200:
             raise http_error("github_unauthorized: No se pudo validar tu cuenta de GitHub", status_code=502)
@@ -184,10 +181,8 @@ class GitHubService:
 
     # ── Push ──────────────────────────────────────────────────────────────
 
-    def push_files(
-        self, access_token: str, user_id: str, payload: GitPushRequest
-    ) -> dict[str, Any]:
-        gh_token = self._get_gh_token(access_token, user_id)
+    def push_files(self, user_id: str, payload: GitPushRequest) -> dict[str, Any]:
+        gh_token = self._get_gh_token(user_id)
         headers = {**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"}
         base_url = f"{GITHUB_API}/repos/{payload.repo_name}"
         encoded_branch = quote(payload.branch, safe="")
@@ -275,10 +270,8 @@ class GitHubService:
 
     # ── Commits ───────────────────────────────────────────────────────────
 
-    def list_commits(
-        self, access_token: str, user_id: str, repo_name: str, branch: str = "main"
-    ) -> list[dict]:
-        gh_token = self._get_gh_token(access_token, user_id)
+    def list_commits(self, user_id: str, repo_name: str, branch: str = "main") -> list[dict]:
+        gh_token = self._get_gh_token(user_id)
         try:
             response = httpx.get(
                 f"{GITHUB_API}/repos/{repo_name}/commits",
@@ -288,15 +281,15 @@ class GitHubService:
             )
             response.raise_for_status()
             commits = []
-            for c in response.json():
+            for commit in response.json():
                 commits.append(
                     {
-                        "sha": c["sha"],
-                        "message": c["commit"]["message"],
-                        "author": c["commit"]["author"]["name"],
-                        "date": c["commit"]["author"]["date"],
-                        "avatar_url": c["author"]["avatar_url"] if c.get("author") else None,
-                        "html_url": c["html_url"],
+                        "sha": commit["sha"],
+                        "message": commit["commit"]["message"],
+                        "author": commit["commit"]["author"]["name"],
+                        "date": commit["commit"]["author"]["date"],
+                        "avatar_url": commit["author"]["avatar_url"] if commit.get("author") else None,
+                        "html_url": commit["html_url"],
                     }
                 )
             return commits
@@ -307,11 +300,9 @@ class GitHubService:
 
     # ── Pull ──────────────────────────────────────────────────────────────
 
-    def pull_files(
-        self, access_token: str, user_id: str, repo_name: str, branch: str = "main"
-    ) -> list[dict]:
+    def pull_files(self, user_id: str, repo_name: str, branch: str = "main") -> list[dict]:
         """Pull every blob under specs/ from the GitHub repo (unified layout)."""
-        gh_token = self._get_gh_token(access_token, user_id)
+        gh_token = self._get_gh_token(user_id)
         headers = {**GITHUB_HEADERS, "Authorization": f"Bearer {gh_token}"}
         encoded_branch = quote(branch, safe="")
 
@@ -341,8 +332,6 @@ class GitHubService:
                     timeout=10.0,
                 )
                 if resp.status_code == 200:
-                    import base64
-
                     data = resp.json()
                     content = base64.b64decode(data["content"]).decode("utf-8")
                     results.append({"path": path, "content": content, "sha": data.get("sha", "")})
@@ -482,7 +471,6 @@ class GitHubService:
 
     def push_project_specs(
         self,
-        access_token: str,
         user_id: str,
         project: Project,
         message: str,
@@ -503,7 +491,6 @@ class GitHubService:
             raise http_error("No hay archivos seleccionados para publicar.", status_code=400)
 
         push_result = self.push_files(
-            access_token,
             user_id,
             GitPushRequest(
                 repo_name=project.github_repo_name,
@@ -521,7 +508,6 @@ class GitHubService:
 
     def pull_project_specs(
         self,
-        access_token: str,
         user_id: str,
         project: Project,
     ) -> ProjectSpecsPullResponse:
@@ -539,14 +525,13 @@ class GitHubService:
             )
         project_id_str = str(project.id)
         active_run = CodegenService.get_active_generation(project_id_str)
-        lock = CodegenLock(access_token, project_id_str)
+        lock = CodegenLock(project_id_str)
         try:
             lock.assert_project_accessible(active_run)
         except LockedError as exc:
             raise locked_error_to_http_exception(exc) from exc
 
         pulled_files = self.pull_files(
-            access_token,
             user_id,
             project.github_repo_name,
             project.github_branch or "main",
@@ -575,7 +560,7 @@ class GitHubService:
                     except ValueError:
                         continue
                 try:
-                    lock.assert_doc_writable(target.document_key, target.specification_id, active_run)
+                    lock.assert_doc_writable(target.specification_id, active_run)
                     if target.specification_id:
                         lock.assert_phase_order(target.specification_id)
                 except LockedError as exc:
@@ -621,7 +606,6 @@ class GitHubService:
 
     def prepare_workspace_repo(
         self,
-        access_token: str,
         user_id: str,
         repo_name: str,
         branch: str,
@@ -641,45 +625,45 @@ class GitHubService:
         """
         token_ctx = _GIT_PROCESS_CB.set(process_cb) if process_cb is not None else None
         try:
-            gh_token = self._get_gh_token(access_token, user_id)
-            ws = Path(workspace_dir)
+            gh_token = self._get_gh_token(user_id)
+            workspace_path = Path(workspace_dir)
             url = f"https://github.com/{repo_name}"
-            if (ws / ".git").exists() or (ws / ".git").is_symlink():
-                _sanitize_git_workspace(ws)
-            initialized = (ws / ".git").exists()
+            if (workspace_path / ".git").exists() or (workspace_path / ".git").is_symlink():
+                _sanitize_git_workspace(workspace_path)
+            initialized = (workspace_path / ".git").exists()
             if initialized:
-                remote = _run_git(["remote", "get-url", "origin"], cwd=ws)
+                remote = _run_git(["remote", "get-url", "origin"], cwd=workspace_path)
                 if remote.removesuffix(".git") != url:
                     raise http_error("El workspace está vinculado a otro repositorio; revisa la configuración", status_code=409)
                 try:
-                    _run_git(["rev-parse", "--verify", "HEAD"], cwd=ws)
-                    if pull_if_present and not _run_git(["status", "--porcelain"], cwd=ws):
+                    _run_git(["rev-parse", "--verify", "HEAD"], cwd=workspace_path)
+                    if pull_if_present and not _run_git(["status", "--porcelain"], cwd=workspace_path):
                         with contextlib.suppress(HTTPException):
-                            _run_git(["fetch", "--depth", "1", "origin", "--", branch], cwd=ws, token=gh_token)
-                            _run_git(["merge", "--ff-only", "FETCH_HEAD"], cwd=ws)
+                            _run_git(["fetch", "--depth", "1", "origin", "--", branch], cwd=workspace_path, token=gh_token)
+                            _run_git(["merge", "--ff-only", "FETCH_HEAD"], cwd=workspace_path)
                     return False
                 except HTTPException:
                     pass  # Reintentar un init/fetch interrumpido sin sobrescribir archivos.
 
-            ws.mkdir(parents=True, exist_ok=True)
+            workspace_path.mkdir(parents=True, exist_ok=True)
 
-            if not any(ws.iterdir()):
+            if not any(workspace_path.iterdir()):
                 try:
-                    _run_git(["clone", "--depth", "1", "--branch", branch, "--", url, "."], cwd=ws, token=gh_token)
+                    _run_git(["clone", "--depth", "1", "--branch", branch, "--", url, "."], cwd=workspace_path, token=gh_token)
                     return True
                 except HTTPException:
                     pass  # repo vacío (sin commits) → init + primer commit
 
             # Consultar antes de crear .git: una credencial inválida no deja un repo parcial.
-            remote_head = _run_git(["ls-remote", "--heads", "--", url, f"refs/heads/{branch}"], cwd=ws, token=gh_token)
+            remote_head = _run_git(["ls-remote", "--heads", "--", url, f"refs/heads/{branch}"], cwd=workspace_path, token=gh_token)
             if not initialized:
-                _run_git(["init", "-b", branch], cwd=ws)
-                _run_git(["remote", "add", "origin", url], cwd=ws)
+                _run_git(["init", "-b", branch], cwd=workspace_path)
+                _run_git(["remote", "add", "origin", url], cwd=workspace_path)
             # Vinculación tardía: conservar archivos locales y basar el primer commit
             # en la rama remota existente (por ejemplo, el push previo de specs).
             if remote_head:
-                _run_git(["fetch", "--depth", "1", "origin", "--", branch], cwd=ws, token=gh_token)
-                _run_git(["reset", "--mixed", "FETCH_HEAD"], cwd=ws)
+                _run_git(["fetch", "--depth", "1", "origin", "--", branch], cwd=workspace_path, token=gh_token)
+                _run_git(["reset", "--mixed", "FETCH_HEAD"], cwd=workspace_path)
             return True
         finally:
             if token_ctx is not None:
@@ -687,7 +671,6 @@ class GitHubService:
 
     def commit_and_push_workspace(
         self,
-        access_token: str,
         user_id: str,
         repo_name: str,
         branch: str,
@@ -703,32 +686,32 @@ class GitHubService:
         """
         token_ctx = _GIT_PROCESS_CB.set(process_cb) if process_cb is not None else None
         try:
-            ws = Path(workspace_dir)
-            _sanitize_git_workspace(ws)
+            workspace_path = Path(workspace_dir)
+            _sanitize_git_workspace(workspace_path)
             self.prepare_workspace_repo(
-                access_token, user_id, repo_name, branch, workspace_dir, process_cb=process_cb
+                user_id, repo_name, branch, workspace_dir, process_cb=process_cb
             )
-            gh_token = self._get_gh_token(access_token, user_id)
-            _sanitize_git_workspace(ws)
+            gh_token = self._get_gh_token(user_id)
+            _sanitize_git_workspace(workspace_path)
 
             with contextlib.suppress(Exception):
                 tracked_egg = [
-                    p
-                    for p in _run_git(["ls-files"], cwd=ws).splitlines()
-                    if ".egg-info/" in p or p.endswith(".egg-info")
+                    tracked_path
+                    for tracked_path in _run_git(["ls-files"], cwd=workspace_path).splitlines()
+                    if ".egg-info/" in tracked_path or tracked_path.endswith(".egg-info")
                 ]
                 if tracked_egg:
-                    _run_git(["rm", "-rf", "--cached", "--ignore-unmatch", "--", *tracked_egg], cwd=ws)
-            _run_git(["add", "-A"], cwd=ws)
-            no_changes = not _run_git(["status", "--porcelain"], cwd=ws)
+                    _run_git(["rm", "-rf", "--cached", "--ignore-unmatch", "--", *tracked_egg], cwd=workspace_path)
+            _run_git(["add", "-A"], cwd=workspace_path)
+            no_changes = not _run_git(["status", "--porcelain"], cwd=workspace_path)
             if not no_changes:
                 _run_git(
                     ["-c", "user.name=KOSMO", "-c", "user.email=kosmo@kosmo.local", "commit", "--no-verify", "-m", message],
-                    cwd=ws,
+                    cwd=workspace_path,
                 )
-            sha = _run_git(["rev-parse", "HEAD"], cwd=ws)
+            sha = _run_git(["rev-parse", "HEAD"], cwd=workspace_path)
             try:
-                _run_git(["push", "--no-verify", "-u", "origin", f"HEAD:{branch}"], cwd=ws, token=gh_token)
+                _run_git(["push", "--no-verify", "-u", "origin", f"HEAD:{branch}"], cwd=workspace_path, token=gh_token)
             except HTTPException:
                 raise http_error(
                     "push rechazado: el repositorio cambió externamente. Sincroniza manualmente desde el panel de Git.",
@@ -744,20 +727,19 @@ class GitHubService:
             if token_ctx is not None:
                 _GIT_PROCESS_CB.reset(token_ctx)
 
-    def disconnect(self, access_token: str, user_id: str) -> None:
-        self.device_flow.disconnect(access_token, user_id)
+    def disconnect(self, user_id: str) -> None:
+        self.device_flow.disconnect(user_id)
 
     # ── Internal ──────────────────────────────────────────────────────────
 
-    def _get_gh_token(self, access_token: str, user_id: str) -> str:
-        keys = self.api_keys_service.get_keys(access_token, user_id)
+    def _get_gh_token(self, user_id: str) -> str:
+        keys = self.api_keys_service.get_keys(user_id)
         gh_token = keys.get("github")
         if not gh_token:
             raise http_error("GitHub no está conectado", status_code=401)
         return gh_token
 
 
-_GIT_ENV_ALLOWLIST = GIT_ENV_ALLOWLIST
 _git_environment = build_sanitized_git_environment
 _sanitize_git_workspace = sanitize_git_workspace
 

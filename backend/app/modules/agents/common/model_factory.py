@@ -23,8 +23,8 @@ def _normalize_reviewer_json(data: dict) -> dict:
     if not isinstance(data, dict):
         return data
 
-    res = data.get("result")
-    if res not in ("satisfied", "needs_revision", "failed"):
+    review_result = data.get("result")
+    if review_result not in ("satisfied", "needs_revision", "failed"):
         data["result"] = "satisfied"
 
     if not data.get("explanation") or not isinstance(data["explanation"], str):
@@ -37,28 +37,31 @@ def _normalize_reviewer_json(data: dict) -> dict:
         criteria_list = []
         gaps = data.get("gaps")
         if isinstance(gaps, list):
-            for g in gaps:
-                if isinstance(g, str):
-                    criteria_list.append({"name": "Criterion", "passed": False, "gap": g})
-                elif isinstance(g, dict):
+            for gap in gaps:
+                if isinstance(gap, str):
+                    criteria_list.append({"name": "Criterion", "passed": False, "gap": gap})
+                elif isinstance(gap, dict):
                     criteria_list.append(
                         {
-                            "name": str(g.get("name", "Criterion")),
+                            "name": str(gap.get("name", "Criterion")),
                             "passed": False,
-                            "gap": str(g.get("gap", g)),
+                            "gap": str(gap.get("gap", gap)),
                         }
                     )
         data["criteria"] = criteria_list
     else:
         clean_crit = []
-        for c in criteria:
-            if isinstance(c, dict) and "passed" in c:
-                if not c["passed"] and "gap" not in c:
-                    c["gap"] = "Requirements not met"
-                clean_crit.append(c)
+        for criterion in criteria:
+            if isinstance(criterion, dict) and "passed" in criterion:
+                if not criterion["passed"] and "gap" not in criterion:
+                    criterion["gap"] = "Requirements not met"
+                clean_crit.append(criterion)
         data["criteria"] = clean_crit
 
-    has_fail = any(isinstance(c, dict) and not c.get("passed", True) for c in data["criteria"])
+    has_fail = any(
+        isinstance(criterion, dict) and not criterion.get("passed", True)
+        for criterion in data["criteria"]
+    )
     if data["result"] == "satisfied" and has_fail:
         data["result"] = "needs_revision"
     elif data["result"] == "needs_revision" and not has_fail and not data["criteria"]:
@@ -78,18 +81,18 @@ try:
             self.model_kwargs.pop("response_format", None)
 
         sanitized = []
-        for i, m in enumerate(messages):
-            if hasattr(m, "tool_calls") and m.tool_calls:
-                has_tool_resp = (i + 1 < len(messages)) and (
-                    getattr(messages[i + 1], "type", None) == "tool"
-                    or hasattr(messages[i + 1], "tool_call_id")
+        for index, message in enumerate(messages):
+            if hasattr(message, "tool_calls") and message.tool_calls:
+                has_tool_resp = (index + 1 < len(messages)) and (
+                    getattr(messages[index + 1], "type", None) == "tool"
+                    or hasattr(messages[index + 1], "tool_call_id")
                 )
                 if not has_tool_resp:
-                    m_copy = m.copy()
-                    m_copy.tool_calls = []
-                    sanitized.append(m_copy)
+                    message_copy = message.copy()
+                    message_copy.tool_calls = []
+                    sanitized.append(message_copy)
                     continue
-            sanitized.append(m)
+            sanitized.append(message)
         messages = sanitized
 
         orig_payload_fn = getattr(self, "_get_request_payload", None)
@@ -105,11 +108,11 @@ try:
             self._get_request_payload = _clean_payload
 
         try:
-            res = _orig_deepseek_generate(
+            generation_result = _orig_deepseek_generate(
                 self, messages, stop=stop, run_manager=run_manager, **kwargs
             )
-            if res and hasattr(res, "generations"):
-                for gen in res.generations:
+            if generation_result and hasattr(generation_result, "generations"):
+                for gen in generation_result.generations:
                     msg = getattr(gen, "message", None)
                     if msg and isinstance(getattr(msg, "content", None), str):
                         content = msg.content.strip()
@@ -132,7 +135,7 @@ try:
                                         msg.content = json.dumps(normalized)
                                 except Exception:
                                     pass
-            return res
+            return generation_result
         finally:
             if orig_payload_fn:
                 self._get_request_payload = orig_payload_fn
@@ -171,16 +174,20 @@ def _resolve_output_token_cap(
 def _is_reasoning_model(provider: str, model_name: str) -> bool:
     import re
 
-    p = (provider or "").strip().lower()
+    normalized_provider = (provider or "").strip().lower()
     lower = (model_name or "").strip().lower()
-    if any(k in lower for k in ("o1", "o3", "o4", "reasoner")):
+    if any(keyword in lower for keyword in ("o1", "o3", "o4", "reasoner")):
         return True
-    if p == "openai" and re.match(_OPENAI_REASONING_PATTERN, lower) and "chat-latest" not in lower:
+    if (
+        normalized_provider == "openai"
+        and re.match(_OPENAI_REASONING_PATTERN, lower)
+        and "chat-latest" not in lower
+    ):
         return True
-    if p == "deepseek" and any(k in lower for k in ("pro", "reasoner", "r1")):
+    if normalized_provider == "deepseek" and any(keyword in lower for keyword in ("pro", "reasoner", "r1")):
         return True
     with contextlib.suppress(Exception):
-        if not PricingCatalogService.supports_temperature(p, model_name):
+        if not PricingCatalogService.supports_temperature(normalized_provider, model_name):
             return True
     return False
 
@@ -410,21 +417,21 @@ def get_chat_model(
     if not api_key or not str(api_key).strip():
         raise ValueError("API key explícita del usuario requerida; el fallback de entorno está prohibido.")
     lc_provider = LANGCHAIN_PROVIDER_MAP.get(provider, provider)
-    mn = (model_name or "").lower()
+    lower_model_name = (model_name or "").lower()
 
     extra_kwargs = {}
     if timeout is not None:
         extra_kwargs["timeout"] = timeout
 
     if lc_provider == "openai":
-        if not mn or any(x in mn for x in ["gemini", "claude", "deepseek"]):
+        if not lower_model_name or any(marker in lower_model_name for marker in ["gemini", "claude", "deepseek"]):
             model_name = default_model_for("openai")
         extra_kwargs["max_tokens"] = _resolve_output_token_cap(
             "openai", model_name, cap=32768, default=16384
         )
     elif lc_provider in ("google_genai", "google"):
         lc_provider = "google_genai"
-        if not mn or any(x in mn for x in ["gpt", "claude", "deepseek"]):
+        if not lower_model_name or any(marker in lower_model_name for marker in ["gpt", "claude", "deepseek"]):
             model_name = default_model_for("google")
         extra_kwargs["max_output_tokens"] = _resolve_output_token_cap(
             "google", model_name, cap=32768, default=16384
@@ -433,7 +440,7 @@ def get_chat_model(
         if not any(marker in lower_google for marker in _GOOGLE_THINKING_PRO_MARKERS):
             extra_kwargs["thinking_budget"] = 0
     elif lc_provider == "anthropic":
-        if not mn or any(x in mn for x in ["gpt", "gemini", "deepseek"]):
+        if not lower_model_name or any(marker in lower_model_name for marker in ["gpt", "gemini", "deepseek"]):
             model_name = default_model_for("anthropic")
         # Tope <= 16384 evita el umbral non-streaming (21333) del SDK de Anthropic.
         extra_kwargs["max_tokens"] = _resolve_output_token_cap(
@@ -442,10 +449,10 @@ def get_chat_model(
     elif lc_provider == "deepseek":
         lc_provider = "openai"
         extra_kwargs["base_url"] = "https://api.deepseek.com"
-        if not mn or any(x in mn for x in ["gpt", "gemini", "claude"]):
+        if not lower_model_name or any(marker in lower_model_name for marker in ["gpt", "gemini", "claude"]):
             model_name = default_model_for("deepseek")
         lower_model = (model_name or "").lower()
-        thinking_enabled = any(k in lower_model for k in ("pro", "reasoner", "r1"))
+        thinking_enabled = any(keyword in lower_model for keyword in ("pro", "reasoner", "r1"))
         extra_kwargs["extra_body"] = {
             "thinking": {"type": "enabled" if thinking_enabled else "disabled"}
         }

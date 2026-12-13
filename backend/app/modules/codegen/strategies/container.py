@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -30,8 +29,6 @@ from app.modules.codegen.strategies._stream_execution import (
     stream_worker_events_with_timeout,
 )
 from app.modules.codegen.strategies.base import CodegenStrategy
-
-logger = logging.getLogger("kosmo.codegen.container")
 
 
 class _ContainerProcessAdapter:
@@ -174,7 +171,7 @@ class ContainerStrategy(CodegenStrategy):
             loop.call_soon_threadsafe(queue.put_nowait, codegen_event)
 
         def runner() -> None:
-            output_tail: list[str] = []
+            recent_diagnostic_lines: list[str] = []
             run_started_ms = int(time.time() * 1000)
 
             def handle_output_line(clean: str) -> None:
@@ -186,9 +183,9 @@ class ContainerStrategy(CodegenStrategy):
                     emit(codegen_event)
                     emitted = True
                 if not emitted or saw_error:
-                    output_tail.append(clean)
-                    if len(output_tail) > 40:
-                        output_tail.pop(0)
+                    recent_diagnostic_lines.append(clean)
+                    if len(recent_diagnostic_lines) > 40:
+                        recent_diagnostic_lines.pop(0)
 
             try:
                 exec_created = client.api.exec_create(
@@ -241,7 +238,7 @@ class ContainerStrategy(CodegenStrategy):
                     err_code, err_msg = OpenCodeEngine._inspect_opencode_diagnostic(
                         task.workspace_dir,
                         status_code,
-                        output_tail[-25:],
+                        recent_diagnostic_lines[-25:],
                         session_id=task.session_id,
                         since_ms=run_started_ms,
                         extra_secrets=task.api_keys.values(),
@@ -279,11 +276,11 @@ class ContainerStrategy(CodegenStrategy):
         if handle.container_id:
             try:
                 client = RuntimeEnvironment.get_docker_client()
-                cont = client.containers.get(handle.container_id)
+                container = client.containers.get(handle.container_id)
                 with contextlib.suppress(Exception):
-                    cont.stop(timeout=2)
+                    container.stop(timeout=2)
                 with contextlib.suppress(Exception):
-                    cont.remove(force=True)
+                    container.remove(force=True)
             except Exception:
                 pass
             handle.container_id = None

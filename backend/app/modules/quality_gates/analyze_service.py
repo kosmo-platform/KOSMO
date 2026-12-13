@@ -81,13 +81,13 @@ def _recalculate_analysis_metrics(
         coverage_percentage=(
             100.0 if not active_findings else _safe_float(prev.get("coverage_percentage"), 100.0)
         ),
-        critical_issues=sum(1 for f in active_findings if f.get("severity") == "critical"),
-        high_issues=sum(1 for f in active_findings if f.get("severity") == "high"),
-        medium_issues=sum(1 for f in active_findings if f.get("severity") == "medium"),
-        low_issues=sum(1 for f in active_findings if f.get("severity") == "low"),
+        critical_issues=sum(1 for finding in active_findings if finding.get("severity") == "critical"),
+        high_issues=sum(1 for finding in active_findings if finding.get("severity") == "high"),
+        medium_issues=sum(1 for finding in active_findings if finding.get("severity") == "medium"),
+        low_issues=sum(1 for finding in active_findings if finding.get("severity") == "low"),
         unmapped_tasks=_safe_int(prev.get("unmapped_tasks"), 0),
-        ambiguities=sum(1 for f in active_findings if f.get("category") == "ambiguity"),
-        inconsistencies=sum(1 for f in active_findings if f.get("category") == "inconsistency"),
+        ambiguities=sum(1 for finding in active_findings if finding.get("category") == "ambiguity"),
+        inconsistencies=sum(1 for finding in active_findings if finding.get("category") == "inconsistency"),
     )
 
 
@@ -105,36 +105,25 @@ def _count_markdown_tasks(tasks_markdown: str | None) -> int:
 
 
 def _get_historical_resolved_findings(
-    client_or_project: Any,
-    project_id_or_doc_key: str,
-    doc_key_or_spec_id: str | None = None,
+    project_id: str,
+    doc_key: str,
     spec_id: str | None = None,
 ) -> list[dict]:
     """Retrieves all previously resolved findings for this phase to prevent loop reproposals."""
-    # Support both signatures: (project_id, doc_key, spec_id) and (client, project_id, doc_key, spec_id)
-    if isinstance(client_or_project, str):
-        p_id = client_or_project
-        d_key = project_id_or_doc_key
-        s_id = doc_key_or_spec_id
-    else:
-        p_id = project_id_or_doc_key
-        d_key = str(doc_key_or_spec_id)
-        s_id = spec_id
-
-    p_uuid = uuid.UUID(p_id)
-    s_uuid = uuid.UUID(s_id) if s_id else None
-    real_d_key = normalize_qg_doc_key(d_key)
+    project_uuid = uuid.UUID(project_id)
+    spec_uuid = uuid.UUID(spec_id) if spec_id else None
+    real_d_key = normalize_qg_doc_key(doc_key)
 
     with get_sync_session() as session:
         stmt = (
             select(AnalysisReport.findings)
             .where(
-                AnalysisReport.project_id == p_uuid,
-                AnalysisReport.doc_key.in_([d_key, real_d_key]),
+                AnalysisReport.project_id == project_uuid,
+                AnalysisReport.doc_key.in_([doc_key, real_d_key]),
             )
         )
-        if s_uuid:
-            stmt = stmt.where(AnalysisReport.spec_id == s_uuid)
+        if spec_uuid:
+            stmt = stmt.where(AnalysisReport.spec_id == spec_uuid)
         else:
             stmt = stmt.where(AnalysisReport.spec_id.is_(None))
 
@@ -144,16 +133,15 @@ def _get_historical_resolved_findings(
     resolved_list: list[dict] = []
     seen_ids: set[str] = set()
     for findings in rows:
-        for f in findings or []:
-            f_id = f.get("id")
-            if f.get("status") == "resolved" and f_id not in seen_ids:
-                seen_ids.add(f_id)
-                resolved_list.append(f)
+        for finding in findings or []:
+            finding_id = finding.get("id")
+            if finding.get("status") == "resolved" and finding_id not in seen_ids:
+                seen_ids.add(finding_id)
+                resolved_list.append(finding)
     return resolved_list
 
 
 def run_cross_artifact_analysis(
-    access_token: str,
     user_id: str,
     project_id: str,
     doc_key: str,
@@ -163,15 +151,16 @@ def run_cross_artifact_analysis(
     api_key: str = "",
 ) -> AnalysisReportResponse:
     """Executes a comprehensive, read-only cross-artifact consistency analysis."""
-    ctx = build_quality_gates_context(access_token, project_id, doc_key, spec_id)
+    ctx = build_quality_gates_context(project_id, doc_key, spec_id)
     formatted_context = ctx.to_formatted_context(skill_type="analyze")
 
     resolved_history = _get_historical_resolved_findings(project_id, doc_key, spec_id)
     resolved_history_sec = ""
     if resolved_history:
         history_lines = [
-            f"- [{f.get('id')}] ({f.get('category', '').upper()}): {f.get('summary')} -> Remediación aplicada: {f.get('recommendation')}"
-            for f in resolved_history
+            f"- [{finding.get('id')}] ({finding.get('category', '').upper()}): "
+            f"{finding.get('summary')} -> Remediación aplicada: {finding.get('recommendation')}"
+            for finding in resolved_history
         ]
         resolved_history_sec = (
             "\n\n## REMEDIACIONES YA RESUELTAS Y APLICADAS EN ITERACIONES PREVIAS:\n"
@@ -206,22 +195,21 @@ def run_cross_artifact_analysis(
     model = project_document_model(
         _resolve_model(provider, model_name, api_key), project_id, ctx.doc_key, language=ctx.content_language
     )
-    res = model.invoke(messages)
+    model_response = model.invoke(messages)
 
     if user_id:
         _log_chat_token_usage(
             project_id=project_id,
             user_id=user_id,
-            access_token=access_token,
             provider=provider,
             model_name=model_name,
             stage=f"Analyze:{doc_key}",
             prompt_text=user_prompt,
-            res_ai_message=res,
+            res_ai_message=model_response,
             agent_role="Auditor de Consistencia",
         )
 
-    raw_content = extract_response_text(res)
+    raw_content = extract_response_text(model_response)
     parsed = parse_quality_gates_json(raw_content)
     if not isinstance(parsed, dict):
         raise HTTPException(status_code=502, detail="analyze_invalid_response")
@@ -233,49 +221,49 @@ def run_cross_artifact_analysis(
     metrics_data = parsed.get("metrics")
 
     findings_list: list[AnalysisFinding] = []
-    for f in findings_data:
-        if isinstance(f, dict):
+    for finding_entry in findings_data:
+        if isinstance(finding_entry, dict):
             findings_list.append(
                 AnalysisFinding(
-                    id=str(f.get("id", f"FIND-{len(findings_list)+1:03d}")),
-                    category=str(f.get("category", "inconsistency")),
-                    severity=str(f.get("severity", "medium")),
-                    locations=f.get("locations", []),
-                    summary=str(f.get("summary", "Inconsistencia detectada")),
-                    recommendation=str(f.get("recommendation", "")),
-                    status=str(f.get("status", "open")),
+                    id=str(finding_entry.get("id", f"FIND-{len(findings_list)+1:03d}")),
+                    category=str(finding_entry.get("category", "inconsistency")),
+                    severity=str(finding_entry.get("severity", "medium")),
+                    locations=finding_entry.get("locations", []),
+                    summary=str(finding_entry.get("summary", "Inconsistencia detectada")),
+                    recommendation=str(finding_entry.get("recommendation", "")),
+                    status=str(finding_entry.get("status", "open")),
                 )
             )
 
     coverage_list: list[AnalysisCoverageItem] = []
-    for c in coverage_data:
-        if isinstance(c, dict):
-            status_val = str(c.get("status", "covered")).lower().strip()
+    for coverage_entry in coverage_data:
+        if isinstance(coverage_entry, dict):
+            status_val = str(coverage_entry.get("status", "covered")).lower().strip()
             if status_val not in ("covered", "partial", "uncovered"):
                 status_val = "covered"
 
-            raw_tasks = c.get("mapped_tasks")
+            raw_tasks = coverage_entry.get("mapped_tasks")
             if isinstance(raw_tasks, list):
-                mapped_tasks = [str(t) for t in raw_tasks if t]
-            elif c.get("task_id"):
-                mapped_tasks = [str(c["task_id"])]
+                mapped_tasks = [str(task_ref) for task_ref in raw_tasks if task_ref]
+            elif coverage_entry.get("task_id"):
+                mapped_tasks = [str(coverage_entry["task_id"])]
             else:
                 mapped_tasks = []
 
-            raw_designs = c.get("mapped_designs")
+            raw_designs = coverage_entry.get("mapped_designs")
             if isinstance(raw_designs, list):
-                mapped_designs = [str(d) for d in raw_designs if d]
-            elif c.get("design_section"):
-                mapped_designs = [str(c["design_section"])]
+                mapped_designs = [str(design_ref) for design_ref in raw_designs if design_ref]
+            elif coverage_entry.get("design_section"):
+                mapped_designs = [str(coverage_entry["design_section"])]
             else:
                 mapped_designs = []
 
-            req_id = str(c.get("requirement_id") or f"REQ-{len(coverage_list)+1:02d}")
+            req_id = str(coverage_entry.get("requirement_id") or f"REQ-{len(coverage_list)+1:02d}")
             req_text = str(
-                c.get("requirement_text")
-                or c.get("requirement_title")
-                or c.get("text")
-                or c.get("title")
+                coverage_entry.get("requirement_text")
+                or coverage_entry.get("requirement_title")
+                or coverage_entry.get("text")
+                or coverage_entry.get("title")
                 or req_id
             )
 
@@ -303,12 +291,12 @@ def run_cross_artifact_analysis(
             inconsistencies=_safe_int(metrics_data.get("inconsistencies"), 0),
         )
     else:
-        crit_count = sum(1 for f in findings_list if f.severity == "critical")
-        high_count = sum(1 for f in findings_list if f.severity == "high")
-        med_count = sum(1 for f in findings_list if f.severity == "medium")
-        low_count = sum(1 for f in findings_list if f.severity == "low")
+        crit_count = sum(1 for finding in findings_list if finding.severity == "critical")
+        high_count = sum(1 for finding in findings_list if finding.severity == "high")
+        med_count = sum(1 for finding in findings_list if finding.severity == "medium")
+        low_count = sum(1 for finding in findings_list if finding.severity == "low")
         cov_pct = (
-            (sum(1 for c in coverage_list if c.status == "covered") / len(coverage_list) * 100.0)
+            (sum(1 for coverage_item in coverage_list if coverage_item.status == "covered") / len(coverage_list) * 100.0)
             if coverage_list
             else 100.0
         )
@@ -320,30 +308,30 @@ def run_cross_artifact_analysis(
             high_issues=high_count,
             medium_issues=med_count,
             low_issues=low_count,
-            unmapped_tasks=sum(1 for c in coverage_list if not c.mapped_tasks),
-            ambiguities=sum(1 for f in findings_list if f.category == "ambiguity"),
-            inconsistencies=sum(1 for f in findings_list if f.category == "inconsistency"),
+            unmapped_tasks=sum(1 for coverage_item in coverage_list if not coverage_item.mapped_tasks),
+            ambiguities=sum(1 for finding in findings_list if finding.category == "ambiguity"),
+            inconsistencies=sum(1 for finding in findings_list if finding.category == "inconsistency"),
         )
 
     real_doc_key = normalize_qg_doc_key(doc_key)
-    p_uuid = uuid.UUID(project_id)
-    s_uuid = uuid.UUID(spec_id) if spec_id else None
+    project_uuid = uuid.UUID(project_id)
+    spec_uuid = uuid.UUID(spec_id) if spec_id else None
 
     # Save to Database using SQLAlchemy sync session
     with get_sync_session() as session:
-        rep = AnalysisReport(
-            project_id=p_uuid,
-            spec_id=s_uuid,
+        report = AnalysisReport(
+            project_id=project_uuid,
+            spec_id=spec_uuid,
             doc_key=real_doc_key,
-            findings=[f.model_dump() for f in findings_list],
+            findings=[finding.model_dump() for finding in findings_list],
             metrics=metrics_obj.model_dump(),
-            coverage_map=[c.model_dump() for c in coverage_list],
+            coverage_map=[coverage_item.model_dump() for coverage_item in coverage_list],
         )
-        session.add(rep)
+        session.add(report)
         session.flush()
-        report_id = str(rep.id)
-        created_at_str = str(rep.created_at)
-        updated_at_str = str(rep.updated_at)
+        report_id = str(report.id)
+        created_at_str = str(report.created_at)
+        updated_at_str = str(report.updated_at)
 
     return AnalysisReportResponse(
         id=report_id,
@@ -360,23 +348,22 @@ def run_cross_artifact_analysis(
 
 
 def get_latest_analysis_report(
-    access_token: str,
     project_id: str,
     doc_key: str,
     spec_id: str | None = None,
 ) -> AnalysisReportResponse | None:
     """Retrieves the most recent analysis report for the specified phase / spec."""
     real_doc_key = normalize_qg_doc_key(doc_key)
-    p_uuid = uuid.UUID(project_id)
-    s_uuid = uuid.UUID(spec_id) if spec_id else None
+    project_uuid = uuid.UUID(project_id)
+    spec_uuid = uuid.UUID(spec_id) if spec_id else None
 
     with get_sync_session() as session:
         stmt = select(AnalysisReport).where(
-            AnalysisReport.project_id == p_uuid,
+            AnalysisReport.project_id == project_uuid,
             AnalysisReport.doc_key.in_([doc_key, real_doc_key]),
         )
-        if s_uuid:
-            stmt = stmt.where(AnalysisReport.spec_id == s_uuid)
+        if spec_uuid:
+            stmt = stmt.where(AnalysisReport.spec_id == spec_uuid)
         else:
             stmt = stmt.where(AnalysisReport.spec_id.is_(None))
 
@@ -385,9 +372,9 @@ def get_latest_analysis_report(
         if not row:
             return None
 
-        findings = [AnalysisFinding(**f) for f in (row.findings or [])]
+        findings = [AnalysisFinding(**finding) for finding in (row.findings or [])]
         metrics = AnalysisMetrics(**(row.metrics or {}))
-        coverage = [AnalysisCoverageItem(**c) for c in (row.coverage_map or [])]
+        coverage = [AnalysisCoverageItem(**coverage_item) for coverage_item in (row.coverage_map or [])]
 
         return AnalysisReportResponse(
             id=str(row.id),
@@ -403,7 +390,6 @@ def get_latest_analysis_report(
 
 
 def update_finding_status(
-    access_token: str,
     finding_id: str,
     new_status: str,
     user_id: str | None = None,
@@ -422,31 +408,24 @@ def update_finding_status(
                 .limit(50)
             )
         reports = list(session.execute(stmt).scalars().all())
-        for r in reports:
-            findings = r.findings or []
+        for report in reports:
+            findings = report.findings or []
             updated = False
-            for f in findings:
-                if f.get("id") == finding_id:
-                    f["status"] = new_status
+            for finding in findings:
+                if finding.get("id") == finding_id:
+                    finding["status"] = new_status
                     updated = True
                     break
             if updated:
-                r.findings = list(findings)
-                r.metrics = _recalculate_analysis_metrics(findings, r.metrics or {}).model_dump()
-                r.updated_at = datetime.now(UTC)
+                report.findings = list(findings)
+                report.metrics = _recalculate_analysis_metrics(findings, report.metrics or {}).model_dump()
+                report.updated_at = datetime.now(UTC)
                 session.flush()
                 return True
     return False
 
 
-def _normalize_doc_key(doc_key: str) -> str:
-    if doc_key == "discovery":
-        return "brief"
-    return doc_key
-
-
 def apply_analyze_remediations(
-    access_token: str,
     project_id: str,
     report_id: str,
     doc_key: str,
@@ -463,74 +442,74 @@ def apply_analyze_remediations(
     via LLM refinement, resolving inconsistencies and gaps seamlessly.
     """
     real_doc_key = normalize_qg_doc_key(doc_key)
-    p_uuid = uuid.UUID(project_id)
-    s_uuid = uuid.UUID(spec_id) if spec_id else None
-    rep_uuid = uuid.UUID(report_id)
+    project_uuid = uuid.UUID(project_id)
+    spec_uuid = uuid.UUID(spec_id) if spec_id else None
+    report_uuid = uuid.UUID(report_id)
 
     with get_sync_session() as session:
         # 1. Fetch report
-        rep_data = session.scalar(
+        report_record = session.scalar(
             select(AnalysisReport).where(
-                AnalysisReport.id == rep_uuid,
-                AnalysisReport.project_id == p_uuid,
+                AnalysisReport.id == report_uuid,
+                AnalysisReport.project_id == project_uuid,
                 AnalysisReport.doc_key.in_([doc_key, real_doc_key]),
             )
         )
-        if not rep_data or rep_data.spec_id != s_uuid:
+        if not report_record or report_record.spec_id != spec_uuid:
             raise HTTPException(status_code=404, detail="Reporte de análisis no encontrado")
 
-        raw_findings = rep_data.findings or []
-        if (rep_data.metrics or {}).get("translation_stale"):
+        raw_findings = report_record.findings or []
+        if (report_record.metrics or {}).get("translation_stale"):
             raise HTTPException(status_code=409, detail="translation_source_changed")
         allowed_ids = set(accepted_finding_ids) if accepted_finding_ids is not None else None
-        rem_map = remediations_map or {}
+        remediations_by_id = remediations_map or {}
 
         approved_findings = []
         updated_findings = []
 
-        for f in raw_findings:
-            f_id = f.get("id")
-            should_apply = allowed_ids is None or f_id in allowed_ids
+        for finding in raw_findings:
+            finding_id = finding.get("id")
+            should_apply = allowed_ids is None or finding_id in allowed_ids
             if should_apply:
-                f_copy = dict(f)
-                custom_rem = rem_map.get(f_id) or f.get("recommendation", "")
-                f_copy["recommendation"] = custom_rem
-                f_copy["status"] = "resolved"
-                approved_findings.append(f_copy)
-                updated_findings.append(f_copy)
+                finding_copy = dict(finding)
+                custom_remediation = remediations_by_id.get(finding_id) or finding.get("recommendation", "")
+                finding_copy["recommendation"] = custom_remediation
+                finding_copy["status"] = "resolved"
+                approved_findings.append(finding_copy)
+                updated_findings.append(finding_copy)
             else:
-                updated_findings.append(f)
+                updated_findings.append(finding)
 
         # 2. Read current document
         doc_stmt = select(Document).where(
-            Document.project_id == p_uuid,
+            Document.project_id == project_uuid,
             Document.doc_key == real_doc_key,
         )
-        if s_uuid:
-            doc_stmt = doc_stmt.where(Document.spec_id == s_uuid)
+        if spec_uuid:
+            doc_stmt = doc_stmt.where(Document.spec_id == spec_uuid)
         else:
             doc_stmt = doc_stmt.where(Document.spec_id.is_(None))
 
-        doc_res = session.execute(doc_stmt).scalar_one_or_none()
-        current_content = doc_res.content if doc_res and doc_res.content else ""
+        doc_record = session.execute(doc_stmt).scalar_one_or_none()
+        current_content = doc_record.content if doc_record and doc_record.content else ""
         original_content = current_content
-        coverage_map_data = rep_data.coverage_map or []
-        old_metrics = rep_data.metrics or {}
+        coverage_map_data = report_record.coverage_map or []
+        old_metrics = report_record.metrics or {}
 
     # 3. LLM refinement if there are approved findings
     if approved_findings and real_doc_key in ("specs", "design"):
         raise HTTPException(status_code=400, detail="analyze_remediation_unsupported_doc_key")
 
     if approved_findings and current_content and real_doc_key not in ("specs", "design"):
-        ctx = build_quality_gates_context(access_token, project_id, doc_key, spec_id)
+        ctx = build_quality_gates_context(project_id, doc_key, spec_id)
         decisions_summary_lines = []
-        for f in approved_findings:
-            f_id = f.get("id")
-            cat = f.get("category", "General").upper()
-            sumry = f.get("summary")
-            rec = f.get("recommendation")
+        for finding in approved_findings:
+            finding_id = finding.get("id")
+            category = finding.get("category", "General").upper()
+            summary = finding.get("summary")
+            recommendation = finding.get("recommendation")
             decisions_summary_lines.append(
-                f"- [Resolución {f_id}] Categoría: {cat} | Problema: {sumry} -> Solución adoptada: {rec}"
+                f"- [Resolución {finding_id}] Categoría: {category} | Problema: {summary} -> Solución adoptada: {recommendation}"
             )
         decisions_block = "\n".join(decisions_summary_lines)
 
@@ -544,10 +523,9 @@ def apply_analyze_remediations(
         )
 
         current_content = invoke_document_integration_llm(
-            access_token=access_token,
             user_id=user_id,
             project_id=project_id,
-            raw_doc_key=ctx.doc_key,
+            phase_or_document_key=ctx.doc_key,
             normalized_doc_key=real_doc_key,
             content_language=ctx.content_language,
             provider=provider,
@@ -570,8 +548,8 @@ def apply_analyze_remediations(
         if approved_findings and real_doc_key != "specs":
             save_integrated_document_if_unchanged(
                 session,
-                project_uuid=p_uuid,
-                spec_uuid=s_uuid,
+                project_uuid=project_uuid,
+                spec_uuid=spec_uuid,
                 normalized_doc_key=real_doc_key,
                 original_content=original_content,
                 updated_content=current_content,
@@ -580,26 +558,26 @@ def apply_analyze_remediations(
         # 5. Update report findings status & recalculate metrics
         metrics = _recalculate_analysis_metrics(updated_findings, old_metrics)
 
-        rep_entity = session.scalar(
+        report_entity = session.scalar(
             select(AnalysisReport).where(
-                AnalysisReport.id == rep_uuid,
-                AnalysisReport.project_id == p_uuid,
+                AnalysisReport.id == report_uuid,
+                AnalysisReport.project_id == project_uuid,
                 AnalysisReport.doc_key.in_([doc_key, real_doc_key]),
             )
         )
-        if rep_entity and rep_entity.spec_id == s_uuid:
-            rep_entity.findings = updated_findings
-            rep_entity.metrics = metrics.model_dump()
-            rep_entity.updated_at = datetime.now(UTC)
+        if report_entity and report_entity.spec_id == spec_uuid:
+            report_entity.findings = updated_findings
+            report_entity.metrics = metrics.model_dump()
+            report_entity.updated_at = datetime.now(UTC)
             session.flush()
-            rep_created_at = str(rep_entity.created_at)
-            rep_updated_at = str(rep_entity.updated_at)
+            rep_created_at = str(report_entity.created_at)
+            rep_updated_at = str(report_entity.updated_at)
         else:
             rep_created_at = str(datetime.now(UTC))
             rep_updated_at = str(datetime.now(UTC))
 
-    parsed_findings = [AnalysisFinding(**f) for f in updated_findings]
-    coverage = [AnalysisCoverageItem(**c) for c in coverage_map_data]
+    parsed_findings = [AnalysisFinding(**finding) for finding in updated_findings]
+    coverage = [AnalysisCoverageItem(**coverage_item) for coverage_item in coverage_map_data]
 
     return AnalysisReportResponse(
         id=str(report_id),

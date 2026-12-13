@@ -43,10 +43,10 @@ class RuntimeEnvironment:
 
     @staticmethod
     def get_os() -> Literal["windows", "linux", "darwin"]:
-        plat = sys.platform.lower()
-        if plat.startswith("win"):
+        platform_name = sys.platform.lower()
+        if platform_name.startswith("win"):
             return "windows"
-        if plat.startswith("darwin"):
+        if platform_name.startswith("darwin"):
             return "darwin"
         return "linux"
 
@@ -228,9 +228,9 @@ def build_container_config(
         is_dood=is_dood,
         host_workspace_root=host_workspace_root,
     )
-    pkg_cache_vol = str(getattr(settings, "codegen_pkg_cache_volume", "") or "").strip()
-    if pkg_cache_vol:
-        volumes[pkg_cache_vol] = {"bind": "/kosmo-cache", "mode": "rw"}
+    package_cache_volume = str(getattr(settings, "codegen_pkg_cache_volume", "") or "").strip()
+    if package_cache_volume:
+        volumes[package_cache_volume] = {"bind": "/kosmo-cache", "mode": "rw"}
 
     # Determinar el directorio de trabajo efectivo en el contenedor runner
     work_dir = "/workspace"
@@ -248,9 +248,9 @@ def build_container_config(
 
     # Filtrar variables de entorno sensibles
     env: dict[str, str] = {}
-    for k, v in task.env_extra.items():
-        if k not in FORBIDDEN_ENV_KEYS:
-            env[k] = str(v)
+    for env_key, env_value in task.env_extra.items():
+        if env_key not in FORBIDDEN_ENV_KEYS:
+            env[env_key] = str(env_value)
 
     env.setdefault("OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS", OPENCODE_BASH_TIMEOUT_MS)
     opencode_home = f"{work_dir.rstrip('/')}/.kosmo/opencode-home"
@@ -263,7 +263,7 @@ def build_container_config(
     env.setdefault("TMP", "/tmp")
     env.setdefault("TEMP", "/tmp")
     env.setdefault("BUN_INSTALL", "/tmp/.bun")
-    if pkg_cache_vol:
+    if package_cache_volume:
         env.setdefault("BUN_INSTALL_CACHE_DIR", "/kosmo-cache/bun")
         env.setdefault("npm_config_cache", "/kosmo-cache/npm")
         env.setdefault("NPM_CONFIG_CACHE", "/kosmo-cache/npm")

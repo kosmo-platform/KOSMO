@@ -124,9 +124,7 @@ class GitHubDeviceFlow:
             )
         return item
 
-    def poll(
-        self, access_token: str, user_id: str, authorization_id: str
-    ) -> GitHubDevicePollResponse:
+    def poll(self, user_id: str, authorization_id: str) -> GitHubDevicePollResponse:
         with self._lock:
             item = self._get(user_id, authorization_id)
             now = time.monotonic()
@@ -192,7 +190,7 @@ class GitHubDeviceFlow:
                     )
                 try:
                     # Existing per-user encrypted storage also serves repo operations and codegen.
-                    self.keys.save_key(access_token, user_id, "github", token)
+                    self.keys.save_key(user_id, "github", token)
                 except Exception as exc:
                     del self._pending[user_id]
                     raise http_error(
@@ -210,7 +208,7 @@ class GitHubDeviceFlow:
             self._get(user_id, authorization_id)
             del self._pending[user_id]
 
-    def disconnect(self, access_token: str, user_id: str) -> None:
+    def disconnect(self, user_id: str) -> None:
         with self._lock:
             self._pending.pop(user_id, None)
-            self.keys.delete_key(access_token, user_id, "github")
+            self.keys.delete_key(user_id, "github")

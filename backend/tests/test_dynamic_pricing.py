@@ -41,7 +41,6 @@ def _make_codegen_task(provider: str = "anthropic", model: str = "claude-sonnet-
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider=provider,
         model=model,
         api_keys={},
@@ -591,10 +590,10 @@ def test_opencode_dynamic_intersection_preserves_langchain_catalog_and_guards_co
         cfg_svc = AgentConfigService()
         uid = "a1111111-2222-3333-4444-555555555599"
         # En fase LangChain sí permite gpt-5-chat-latest
-        assert cfg_svc.save("", uid, "discovery.creator", "openai", "gpt-5-chat-latest", "")["status"] == "saved"
+        assert cfg_svc.save(uid, "discovery.creator", "openai", "gpt-5-chat-latest")["status"] == "saved"
         # En slot code rechaza modelo no soportado por OpenCode
         with pytest.raises(HTTPException) as exc_info:
-            cfg_svc.save("", uid, "code", "openai", "gpt-5-chat-latest", "")
+            cfg_svc.save(uid, "code", "openai", "gpt-5-chat-latest")
         assert exc_info.value.status_code == 400
         assert exc_info.value.detail == "opencode_unsupported_model"
 
@@ -610,7 +609,7 @@ def test_opencode_dynamic_intersection_preserves_langchain_catalog_and_guards_co
                 )
             )
         resolved_provider, resolved_model = technical_planning.resolve_code_agent_provider_and_model(
-            "", uid, "proj-1", {"openai": "sk-test"}
+            uid, "proj-1", {"openai": "sk-test"}
         )
         assert resolved_provider == "openai"
         assert resolved_model == "gpt-5.4"
@@ -843,7 +842,7 @@ def test_ensure_headless_tasks_uses_backup_model_when_primary_fails(monkeypatch)
     )
     monkeypatch.setattr(
         "app.modules.agents.config_service.AgentConfigService.get_or_default",
-        lambda self, token, uid, pid: {"requirements.creator": {"provider": "openai", "model": "gpt-4.1"}},
+        lambda self, uid, pid: {"requirements.creator": {"provider": "openai", "model": "gpt-4.1"}},
     )
 
     valid_tasks = (

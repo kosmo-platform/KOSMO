@@ -38,7 +38,7 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
 
     try:
         if context.spec_id:
-            spec_info = service._read_spec_info_from_db(context.access_token, context.project_id, context.spec_id) or {}
+            spec_info = service._read_spec_info_from_db(context.project_id, context.spec_id) or {}
             reqs_text = service._read_document(context.project_id, "requirements", context.spec_id) or ""
             overview_text = service._read_document(context.project_id, "overview", context.spec_id) or ""
 
@@ -67,11 +67,11 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
     try:
         service.check_generation_active(cancelled, deadline)
         status_fn = (lambda msg: report_progress(context.status_listener, msg)) if context.status_listener else None
-        res = asyncio.run(service.stream_design_output(
+        model_response = asyncio.run(service.stream_design_output(
             resolved_model, prompt_messages, [token_tracker], cancelled, deadline, status_fn,
         ))
         service.check_generation_active(cancelled, deadline)
-        raw_content = extract_response_text(res)
+        raw_content = extract_response_text(model_response)
     except (TimeoutError, RuntimeError):
         raise
     except Exception as e:
@@ -80,7 +80,7 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
             normalize_llm_error(e, provider=context.provider, model_name=context.model_name)
         ) from e
 
-    metadata = getattr(res, "response_metadata", {})
+    metadata = getattr(model_response, "response_metadata", {})
     if metadata.get("finish_reason") in ("length", "max_tokens") or metadata.get("stop_reason") == "max_tokens":
         raise ValueError("El modelo agotó el límite de salida y devolvió un diseño incompleto. Se conserva el diseño anterior.")
 

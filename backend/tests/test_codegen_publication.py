@@ -99,7 +99,6 @@ class PublicationPipelineTests(unittest.IsolatedAsyncioTestCase):
             retention="keep",
             sync_github=True,
             stack="fastapi-react",
-            prompt="",
             provider="",
             model="",
             api_keys={"github": "test-token"},
@@ -227,12 +226,12 @@ class GitPublicationTests(unittest.TestCase):
             ):
                 with self.assertRaises(HTTPException):
                     service.commit_and_push_workspace(
-                        "session", USER, "owner/demo", "main", str(workspace), "generated"
+                        USER, "owner/demo", "main", str(workspace), "generated"
                     )
                 local_sha = original(["rev-parse", "HEAD"], workspace)
                 self.assertEqual(original(["rev-parse", "HEAD^"], workspace), parent)
                 result = service.commit_and_push_workspace(
-                    "session", USER, "owner/demo", "main", str(workspace), "retry"
+                    USER, "owner/demo", "main", str(workspace), "retry"
                 )
                 self.assertTrue(result["no_changes"])
                 self.assertEqual(result["commit_sha"], local_sha)

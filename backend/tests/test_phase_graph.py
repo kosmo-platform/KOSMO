@@ -66,7 +66,6 @@ class TestPhaseGraph(unittest.TestCase):
             context=context,
             stage="discovery",
             base_messages=[HumanMessage(content="Idea de app")],
-            creator_prompt="Prompt creador",
             reviewer_rubric="Rúbrica revisor",
         )
 
@@ -318,7 +317,7 @@ class TestPhaseGraph(unittest.TestCase):
         router_src = (
             Path(__file__).resolve().parent.parent / "app" / "modules" / "agents" / "router.py"
         ).read_text(encoding="utf-8")
-        self.assertIn("rev_rubric = DEFAULT_RUBRICS.get(stage_key)", router_src)
+        self.assertIn("rev_rubric = DEFAULT_RUBRICS.get(phase_or_document_key)", router_src)
 
         msgs = build_discovery_prompt_messages({"name": "LibrosShare", "description": "Intercambio de libros"})
         human = msgs[-1].content

@@ -103,5 +103,4 @@ def create_phase_token_tracker(
         agent_role=agent_role,
         provider=prov,
         model=mod,
-        access_token=context.access_token,
     )

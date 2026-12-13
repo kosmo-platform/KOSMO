@@ -75,9 +75,9 @@ class QualityGatesContext:
             return "Ninguna"
 
         id_to_name = {
-            str(s["id"]): str(s["name"])
-            for s in self.specs_catalog
-            if s.get("id") and s.get("name")
+            str(spec_entry["id"]): str(spec_entry["name"])
+            for spec_entry in self.specs_catalog
+            if spec_entry.get("id") and spec_entry.get("name")
         }
 
         if isinstance(raw_deps, list):
@@ -103,9 +103,13 @@ class QualityGatesContext:
         if self.doc_key == "specs":
             if self.specs_catalog:
                 lines = ["# Especificaciones del Producto\n\n## Módulos Identificados\n"]
-                for idx, s in enumerate(self.specs_catalog, start=1):
-                    deps_str = self._format_dependencies(s.get("dependencies"))
-                    lines.append(f"### {idx}. {s.get('name', '')}\n- **Descripción:** {s.get('description', '')}\n- **Dependencias:** {deps_str}\n")
+                for idx, spec_entry in enumerate(self.specs_catalog, start=1):
+                    deps_str = self._format_dependencies(spec_entry.get("dependencies"))
+                    lines.append(
+                        f"### {idx}. {spec_entry.get('name', '')}\n"
+                        f"- **Descripción:** {spec_entry.get('description', '')}\n"
+                        f"- **Dependencias:** {deps_str}\n"
+                    )
                 return "\n".join(lines)
             return ""
         if self.doc_key == "overview":
@@ -113,10 +117,10 @@ class QualityGatesContext:
         if self.doc_key == "requirements":
             return self.requirements
         if self.doc_key == "design":
-            res = self.design
+            formatted_design = self.design
             if self.design_files:
-                res += f"\n\n### Estructura de Directorios Propuesta:\n```\n{self.design_files}\n```"
-            return res
+                formatted_design += f"\n\n### Estructura de Directorios Propuesta:\n```\n{self.design_files}\n```"
+            return formatted_design
         if self.doc_key == "tasks":
             return self.tasks
         return ""
@@ -159,10 +163,12 @@ class QualityGatesContext:
 
         if self.specs_catalog and self.doc_key in ("overview", "requirements", "design", "tasks"):
             spec_summary = []
-            for s in self.specs_catalog:
-                deps_str = self._format_dependencies(s.get("dependencies"))
+            for spec_entry in self.specs_catalog:
+                deps_str = self._format_dependencies(spec_entry.get("dependencies"))
                 deps_suffix = f" (Dependencias: {deps_str})" if deps_str != "Ninguna" else ""
-                spec_summary.append(f"- **{s.get('name', '')}**: {s.get('description', '')}{deps_suffix}")
+                spec_summary.append(
+                    f"- **{spec_entry.get('name', '')}**: {spec_entry.get('description', '')}{deps_suffix}"
+                )
             upstream_parts.append("### Catálogo Global de Módulos (Specs):\n" + "\n".join(spec_summary))
 
         if self.spec_info and self.spec_id:
@@ -196,7 +202,6 @@ class QualityGatesContext:
 
 
 def build_quality_gates_context(
-    access_token: str,
     project_id: str,
     doc_key: str,
     spec_id: str | None = None,
@@ -210,21 +215,21 @@ def build_quality_gates_context(
     from app.db.session import get_sync_session
     from app.modules.projects.models import Document, Project, Spec
 
-    p_uuid = uuid.UUID(project_id)
-    s_uuid = uuid.UUID(spec_id) if spec_id else None
+    project_uuid = uuid.UUID(project_id)
+    spec_uuid = uuid.UUID(spec_id) if spec_id else None
 
     with get_sync_session() as session:
-        proj = session.get(Project, p_uuid)
-        project_name = proj.name if proj else "Proyecto"
-        project_description = proj.description or "" if proj else ""
+        project = session.get(Project, project_uuid)
+        project_name = project.name if project else "Proyecto"
+        project_description = project.description or "" if project else ""
 
         # Fetch all documents for this project
         docs = session.scalars(
-            select(Document).where(Document.project_id == p_uuid)
+            select(Document).where(Document.project_id == project_uuid)
         ).all()
 
-        root_docs = {d.doc_key: d.content for d in docs if d.spec_id is None}
-        spec_docs = {d.doc_key: d.content for d in docs if s_uuid and d.spec_id == s_uuid}
+        root_docs = {doc.doc_key: doc.content for doc in docs if doc.spec_id is None}
+        spec_docs = {doc.doc_key: doc.content for doc in docs if spec_uuid and doc.spec_id == spec_uuid}
 
         steering_content = root_docs.get("steering", "")
         discovery_content = root_docs.get("brief", "")
@@ -232,31 +237,31 @@ def build_quality_gates_context(
 
         specs = session.scalars(
             select(Spec)
-            .where(Spec.project_id == p_uuid)
+            .where(Spec.project_id == project_uuid)
             .options(selectinload(Spec.dependencies))
             .order_by(Spec.position)
         ).all()
 
         specs_catalog = [
             {
-                "id": str(s.id),
-                "name": s.name,
-                "description": s.description,
-                "position": s.position,
-                "dependencies": [str(d.id) for d in s.dependencies],
+                "id": str(spec.id),
+                "name": spec.name,
+                "description": spec.description,
+                "position": spec.position,
+                "dependencies": [str(dep.id) for dep in spec.dependencies],
             }
-            for s in specs
+            for spec in specs
         ]
 
         spec_info = {}
-        if s_uuid:
-            curr_spec = next((s for s in specs if s.id == s_uuid), None)
-            if curr_spec:
+        if spec_uuid:
+            current_spec = next((spec for spec in specs if spec.id == spec_uuid), None)
+            if current_spec:
                 spec_info = {
-                    "id": str(curr_spec.id),
-                    "name": curr_spec.name,
-                    "description": curr_spec.description,
-                    "dependencies": [str(d.id) for d in curr_spec.dependencies],
+                    "id": str(current_spec.id),
+                    "name": current_spec.name,
+                    "description": current_spec.description,
+                    "dependencies": [str(dep.id) for dep in current_spec.dependencies],
                 }
 
         return QualityGatesContext(
@@ -265,7 +270,7 @@ def build_quality_gates_context(
             spec_id=spec_id,
             project_name=project_name,
             project_description=project_description,
-            content_language=proj.content_language if proj else "es",
+            content_language=project.content_language if project else "es",
             steering=steering_content or DEFAULT_STEERING,
             discovery=discovery_content,
             roadmap=roadmap_content,

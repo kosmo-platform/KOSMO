@@ -227,9 +227,9 @@ def clean_integrated_document(text: str, doc_key: str, original_content: str = "
             # Check the highest requirement number in cleaned
             cleaned_req_matches = list(re.finditer(r"(###\s*(?:Requisito|Requirement)\s*(\d+):[^\n]*)", cleaned, flags=re.IGNORECASE))
             if cleaned_req_matches:
-                cleaned_numbers = {int(m.group(2)) for m in cleaned_req_matches}
+                cleaned_numbers = {int(match.group(2)) for match in cleaned_req_matches}
                 last_cleaned_num = max(cleaned_numbers)
-                missing_matches = [m for m in orig_req_matches if int(m.group(2)) > last_cleaned_num]
+                missing_matches = [match for match in orig_req_matches if int(match.group(2)) > last_cleaned_num]
 
                 # Only recover truncated trailing requirements when output actually shrank noticeably.
                 if missing_matches and len(cleaned) < int(len(original_content) * 0.9):
@@ -238,10 +238,13 @@ def clean_integrated_document(text: str, doc_key: str, original_content: str = "
                         lines = cleaned.split("\n")
                         cleaned = "\n".join(lines[:-1]).strip()
 
-                    for m in missing_matches:
-                        orig_num = int(m.group(2))
-                        start_pos = m.start()
-                        next_match = next((nm for nm in orig_req_matches if int(nm.group(2)) > orig_num), None)
+                    for match in missing_matches:
+                        orig_num = int(match.group(2))
+                        start_pos = match.start()
+                        next_match = next(
+                            (candidate for candidate in orig_req_matches if int(candidate.group(2)) > orig_num),
+                            None,
+                        )
                         end_pos = next_match.start() if next_match else len(original_content)
                         missing_block = original_content[start_pos:end_pos].strip()
                         cleaned = f"{cleaned}\n\n{missing_block}"

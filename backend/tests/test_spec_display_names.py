@@ -57,7 +57,7 @@ def test_existing_english_project_translates_only_missing_names_and_preserves_co
         session.flush()
         downstream_id = downstream.id
         session.add(SpecDependency(spec_id=downstream.id, depends_on_spec_id=uuid.UUID(sid)))
-    before = read_specs_list("", pid)
+    before = read_specs_list(pid)
     with get_sync_session() as session:
         docs_before = [
             (str(d.id), d.content, d.generated)
@@ -82,7 +82,7 @@ def test_existing_english_project_translates_only_missing_names_and_preserves_co
     assert {i["doc_key"] for i in preview["items"]} == {"spec_name"}
     asyncio.run(service.translate_project(pid, owner, "en", preview["version"], lambda *_: None))
     assert set(calls) == {"Catálogo de Productos", "Movimientos"}
-    assert read_specs_list("", pid) == before
+    assert read_specs_list(pid) == before
     with get_sync_session() as session:
         spec = session.get(Spec, uuid.UUID(sid))
         assert spec.name == "Catálogo de Productos" and spec.display_name("en") == "Product Catalog"
@@ -99,7 +99,7 @@ def test_existing_english_project_translates_only_missing_names_and_preserves_co
     # The backend codegen contract still reads the original identity and slug.
     task = SimpleNamespace(spec_id=sid, spec_name=before[0]["name"], documents={})
     contract_before = templates._extract_module_hints(task)
-    task.spec_name = read_specs_list("", pid)[0]["name"]
+    task.spec_name = read_specs_list(pid)[0]["name"]
     assert templates._extract_module_hints(task) == contract_before
 
 

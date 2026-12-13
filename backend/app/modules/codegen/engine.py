@@ -180,16 +180,16 @@ _classify_provider_error = classify_provider_error
 
 def _has_symlink(path: Path, stop_at: Path | None = None) -> bool:
     """True si ``path`` o alguno de sus ancestros (hasta ``stop_at``) es symlink."""
-    cur = path
+    current_path = path
     while True:
-        if cur.is_symlink():
+        if current_path.is_symlink():
             return True
-        if stop_at is not None and cur == stop_at:
+        if stop_at is not None and current_path == stop_at:
             return False
-        parent = cur.parent
-        if parent == cur:
+        parent = current_path.parent
+        if parent == current_path:
             return False
-        cur = parent
+        current_path = parent
 
 
 def resolve_workspace_session_id(workspace: Path, *, since_ms: int | None = None) -> str | None:
@@ -203,14 +203,14 @@ def resolve_workspace_session_id(workspace: Path, *, since_ms: int | None = None
         home / ".local" / "share" / "opencode" / "opencode.db",
         home / ".config" / "opencode" / "opencode.db",
     )
-    resolved_ws = str(workspace.resolve())
+    resolved_workspace = str(workspace.resolve())
     for db_path in candidates:
         if _has_symlink(db_path, workspace) or not db_path.exists():
             continue
         try:
             with sqlite3.connect(str(db_path)) as conn:
-                cur = conn.cursor()
-                params: list[Any] = [str(workspace), resolved_ws]
+                cursor = conn.cursor()
+                params: list[Any] = [str(workspace), resolved_workspace]
                 query = (
                     "SELECT id FROM session "
                     "WHERE (directory = '/workspace' OR directory = ? OR directory = ?)"
@@ -219,8 +219,8 @@ def resolve_workspace_session_id(workspace: Path, *, since_ms: int | None = None
                     query += " AND time_updated >= ?"
                     params.append(since_ms)
                 query += " ORDER BY time_updated DESC LIMIT 1"
-                cur.execute(query, params)
-                row = cur.fetchone()
+                cursor.execute(query, params)
+                row = cursor.fetchone()
                 if row and row[0]:
                     return str(row[0])
         except Exception:
@@ -246,17 +246,17 @@ class OpenCodeEngine:
     def _inspect_opencode_diagnostic(
         workspace: Path,
         returncode: int,
-        stderr_tail: list[str],
+        recent_diagnostic_lines: list[str],
         *,
         session_id: str | None = None,
         since_ms: int | None = None,
         extra_secrets: Iterable[str] | None = None,
     ) -> tuple[str, str]:
         """Diagnóstico enriquecido: detecta fallos de saldo, cuota o red de proveedores LLM."""
-        tail_lines = stderr_tail[-25:]
-        err_text = redact_secrets("; ".join(tail_lines[-20:]).strip(), extra_secrets)
+        latest_lines = recent_diagnostic_lines[-25:]
+        err_text = redact_secrets("; ".join(latest_lines[-20:]).strip(), extra_secrets)
         generic_provider_msg = ""
-        for raw_line in reversed(tail_lines):
+        for raw_line in reversed(latest_lines):
             try:
                 parsed = json.loads(raw_line)
             except Exception:
@@ -288,7 +288,7 @@ class OpenCodeEngine:
             home / ".local" / "share" / "opencode" / "opencode.db",
             Path.home() / ".local" / "share" / "opencode" / "opencode.db",
         )
-        resolved_ws = str(workspace.resolve())
+        resolved_workspace = str(workspace.resolve())
         for db_path in db_paths:
             try:
                 if _has_symlink(db_path, workspace if db_path.is_relative_to(home) else None) or not db_path.exists():
@@ -296,10 +296,10 @@ class OpenCodeEngine:
                 import sqlite3
 
                 with sqlite3.connect(str(db_path)) as conn:
-                    cur = conn.cursor()
+                    cursor = conn.cursor()
                     target_session_id = session_id
                     if not target_session_id:
-                        params: list[Any] = [str(workspace), resolved_ws]
+                        params: list[Any] = [str(workspace), resolved_workspace]
                         if db_path.is_relative_to(home):
                             query = (
                                 "SELECT id FROM session "
@@ -311,8 +311,8 @@ class OpenCodeEngine:
                             query += " AND time_updated >= ?"
                             params.append(since_ms)
                         query += " ORDER BY time_updated DESC LIMIT 1"
-                        cur.execute(query, params)
-                        row = cur.fetchone()
+                        cursor.execute(query, params)
+                        row = cursor.fetchone()
                         target_session_id = str(row[0]) if row and row[0] else None
                     if target_session_id:
                         msg_params: list[Any] = [target_session_id]
@@ -321,8 +321,8 @@ class OpenCodeEngine:
                             msg_query += " AND time_created >= ?"
                             msg_params.append(since_ms)
                         msg_query += " ORDER BY time_created DESC LIMIT 1"
-                        cur.execute(msg_query, msg_params)
-                        msg_row = cur.fetchone()
+                        cursor.execute(msg_query, msg_params)
+                        msg_row = cursor.fetchone()
                         if msg_row and msg_row[0]:
                             msg_data = json.loads(msg_row[0])
                             err_obj = msg_data.get("error")
@@ -375,9 +375,9 @@ class OpenCodeEngine:
 
         # Windows: los shims npm (.cmd/.bat) requieren cmd.exe /c
         if self.binary.lower().endswith((".cmd", ".bat")):
-            cmd = [os.environ.get("COMSPEC", "cmd.exe"), "/c", self.binary, *args]
+            command = [os.environ.get("COMSPEC", "cmd.exe"), "/c", self.binary, *args]
         else:
-            cmd = [self.binary, *args]
+            command = [self.binary, *args]
 
         env = {
             key: value
@@ -403,7 +403,7 @@ class OpenCodeEngine:
         if task.cancel_requested:
             return
         opencode_process = subprocess.Popen(
-            cmd,
+            command,
             cwd=str(task.workspace_dir),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -423,8 +423,10 @@ class OpenCodeEngine:
         except OSError:
             pid_file = None
 
-        stderr_tail: list[str] = []
-        stderr_thread = threading.Thread(target=_drain_stderr, args=(opencode_process.stderr, stderr_tail), daemon=True)
+        recent_diagnostic_lines: list[str] = []
+        stderr_thread = threading.Thread(
+            target=_drain_stderr, args=(opencode_process.stderr, recent_diagnostic_lines), daemon=True
+        )
         stderr_thread.start()
         run_started_ms = int(time.time() * 1000)
 
@@ -443,16 +445,16 @@ class OpenCodeEngine:
                     emit(codegen_event)
                     emitted = True
                 if not emitted or saw_error:
-                    stderr_tail.append(line)
-                    if len(stderr_tail) > 25:
-                        stderr_tail.pop(0)
+                    recent_diagnostic_lines.append(line)
+                    if len(recent_diagnostic_lines) > 25:
+                        recent_diagnostic_lines.pop(0)
             opencode_process.wait()
             stderr_thread.join(timeout=1.0)
             if opencode_process.returncode != 0 and not task.cancel_requested:
                 err_code, err_msg = self._inspect_opencode_diagnostic(
                     task.workspace_dir,
                     opencode_process.returncode,
-                    stderr_tail,
+                    recent_diagnostic_lines,
                     session_id=task.session_id,
                     since_ms=run_started_ms,
                     extra_secrets=task.api_keys.values(),

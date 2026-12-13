@@ -71,7 +71,6 @@ class CodegenVerificationTests(unittest.TestCase):
             retention="keep",
             sync_github=False,
             stack="fastapi-react",
-            prompt="",
             provider="anthropic",
             model="claude-sonnet-4-5",
             api_keys={},
@@ -82,7 +81,7 @@ class CodegenVerificationTests(unittest.TestCase):
 
     def _build_verifier(self, task: CodegenTask | None = None) -> SandboxVerifier:
         with patch("app.modules.codegen.verification.RuntimeEnvironment.is_inside_docker", return_value=False):
-            return SandboxVerifier(task or self._build_task(), [])
+            return SandboxVerifier(task or self._build_task())
 
     def test_sandbox_ruff_uses_managed_binary_and_keeps_real_lint_failures(self):
         verifier = self._build_verifier()
@@ -121,7 +120,7 @@ class CodegenVerificationTests(unittest.TestCase):
         self.assertIn("sandbox_unavailable", message)
 
     def test_scaffold_declares_dev_tools_and_preserves_existing_projects(self):
-        task = CodegenTask(user_id="user", access_token="", project_id="project", project_name="Demo", spec_id=None, spec_name=None, level="full", retention="keep", sync_github=False, stack="fastapi-react", prompt="", provider="anthropic", model="claude-sonnet-4-5", api_keys={}, repo_name=None, branch="main", workspace_dir=self.workspace)
+        task = CodegenTask(user_id="user", access_token="", project_id="project", project_name="Demo", spec_id=None, spec_name=None, level="full", retention="keep", sync_github=False, stack="fastapi-react", provider="anthropic", model="claude-sonnet-4-5", api_keys={}, repo_name=None, branch="main", workspace_dir=self.workspace)
         write_base_scaffold(self.workspace, task)
         project = self.backend / "pyproject.toml"
         content = project.read_bytes()
@@ -219,7 +218,7 @@ class CodegenVerificationTests(unittest.TestCase):
         task = CodegenTask(
             user_id="user", access_token="", project_id="proj", project_name="Test",
             spec_id="spec-123", spec_name="Materiales", level="full", retention="keep",
-            sync_github=False, stack="fastapi-react", prompt="", provider="anthropic",
+            sync_github=False, stack="fastapi-react", provider="anthropic",
             model="claude-sonnet-4-5", api_keys={}, repo_name=None, branch="main",
             workspace_dir=self.workspace,
         )

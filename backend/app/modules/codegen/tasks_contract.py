@@ -141,7 +141,6 @@ def tasks_as_json(tasks_text: str) -> list[dict]:
 def verify_task_files(
     workspace,
     tasks_text: str,
-    contract: ArchitectureContract,
 ) -> list[str]:
     """Comprueba que las rutas declaradas por tareas existan tras generar código."""
     workspace_dir = Path(workspace)

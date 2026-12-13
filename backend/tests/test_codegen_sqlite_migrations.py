@@ -45,7 +45,6 @@ def _task(tmp_path: Path) -> CodegenTask:
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},
@@ -305,7 +304,7 @@ def test_sqlite_sandbox_and_verification_pipeline_skip_postgres(tmp_path, monkey
     seen: list[tuple[str, dict[str, str]]] = []
 
     class _FakeVerifier:
-        def __init__(self, _task, _checks, *, network_name=None, extra_environment=None):
+        def __init__(self, _task, *, network_name=None, extra_environment=None):
             assert network_name is None
             self.extra_env = dict(extra_environment or {})
 

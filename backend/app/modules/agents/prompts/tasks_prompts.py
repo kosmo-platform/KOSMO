@@ -61,9 +61,9 @@ def _compact_technical_requirements_for_tasks(raw: str) -> str:
         compact_doc["ui"] = {
             "routes": ui.get("routes") or [],
             "flows": [
-                {"id": f.get("id"), "requirement_id": f.get("requirement_id")}
-                for f in (ui.get("flows") or [])
-                if isinstance(f, dict)
+                {"id": flow.get("id"), "requirement_id": flow.get("requirement_id")}
+                for flow in (ui.get("flows") or [])
+                if isinstance(flow, dict)
             ],
         }
     return json.dumps(compact_doc, ensure_ascii=False, separators=(",", ":"))

@@ -46,8 +46,7 @@ def locked_error_to_http_exception(exc: LockedError) -> HTTPException:
 
 
 class CodegenLock:
-    def __init__(self, access_token: str, project_id: str) -> None:
-        self.access_token = access_token
+    def __init__(self, project_id: str) -> None:
         self.project_id = project_id
         self._specs: list[dict[str, Any]] | None = None
         self._implemented: set[str] | None = None
@@ -134,7 +133,7 @@ class CodegenLock:
 
     # ── Guardas de escritura de docs/specs (runs activos) ─────────────────
 
-    def assert_doc_writable(self, doc_key: str, spec_id: str | None, active_run: Any) -> None:
+    def assert_doc_writable(self, spec_id: str | None, active_run: Any) -> None:
         """active_run: task del run activo del proyecto (o None). Sin run activo → libre."""
         if settings.codegen_lock_mode == "free" or active_run is None:
             return

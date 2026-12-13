@@ -74,12 +74,11 @@ def test_task_plan_rejects_legacy_paths_and_missing_requirements():
 
 
 def test_verify_task_files_checks_declared_outputs(tmp_path):
-    contract = ArchitectureContract.for_spec("Catalogo", "spec-1")
-    assert verify_task_files(tmp_path, VALID_TASKS, contract)
+    assert verify_task_files(tmp_path, VALID_TASKS)
     _insert_file(tmp_path, "src/backend/backend/catalogo/models.py")
     _insert_file(tmp_path, "src/backend/backend/catalogo/routes.py")
     _insert_file(tmp_path, "src/backend/tests/test_catalogo.py")
-    assert verify_task_files(tmp_path, VALID_TASKS, contract) == []
+    assert verify_task_files(tmp_path, VALID_TASKS) == []
 
 
 def test_write_manifest_marks_current_spec_implemented(tmp_path):
@@ -94,7 +93,6 @@ def test_write_manifest_marks_current_spec_implemented(tmp_path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},
@@ -127,7 +125,6 @@ def test_generation_prompt_includes_canonical_contract():
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},
@@ -179,7 +176,6 @@ def test_write_workspace_serializes_structured_tasks(tmp_path):
         retention="keep",
         sync_github=False,
         stack="fastapi-react",
-        prompt="",
         provider="",
         model="",
         api_keys={},

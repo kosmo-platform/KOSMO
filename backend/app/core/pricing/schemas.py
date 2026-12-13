@@ -49,19 +49,19 @@ class CostTier:
         threshold = raw.get("min_input_tokens")
         if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold <= 0:
             return None
-        inp = validated_price(raw.get("input_price"))
-        out = validated_price(raw.get("output_price"))
-        if inp is None or out is None:
+        input_cost = validated_price(raw.get("input_price"))
+        output_cost = validated_price(raw.get("output_price"))
+        if input_cost is None or output_cost is None:
             return None
         cached = validated_price(raw.get("cached_input_price"))
         cache_write = validated_price(raw.get("cache_write_price"))
         reasoning = validated_price(raw.get("reasoning_price"))
         return cls(
             min_input_tokens=threshold,
-            input_price=inp,
-            output_price=out,
-            cached_input_price=cached if cached is not None else inp,
-            cache_write_price=cache_write if cache_write is not None else inp,
+            input_price=input_cost,
+            output_price=output_cost,
+            cached_input_price=cached if cached is not None else input_cost,
+            cache_write_price=cache_write if cache_write is not None else input_cost,
             reasoning_price=reasoning,
         )
 

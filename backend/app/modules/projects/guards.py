@@ -7,7 +7,6 @@ before reading or mutating documents, specs, deployments, logs, or runs.
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
 
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session
@@ -17,9 +16,6 @@ from app.db.session import get_sync_session
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.projects.models import Project
 
-if TYPE_CHECKING:
-    pass
-
 
 def assert_project_owner(project_id: str, user_id: str, session: Session | None = None) -> Project:
     """Verifies that project_id exists, is not deleted, and is strictly owned by user_id.
@@ -28,16 +24,16 @@ def assert_project_owner(project_id: str, user_id: str, session: Session | None 
     (preventing project ID enumeration / discovery attacks).
     """
     try:
-        p_uuid = uuid.UUID(str(project_id).strip())
-        u_uuid = uuid.UUID(str(user_id).strip())
+        project_uuid = uuid.UUID(str(project_id).strip())
+        user_uuid = uuid.UUID(str(user_id).strip())
     except (ValueError, AttributeError) as exc:
         raise http_error("project_not_found", status_code=404) from exc
 
-    def _query(s: Session) -> Project:
-        proj = s.get(Project, p_uuid)
-        if not proj or proj.deleted_at is not None or proj.owner_id != u_uuid:
+    def _query(db_session: Session) -> Project:
+        project = db_session.get(Project, project_uuid)
+        if not project or project.deleted_at is not None or project.owner_id != user_uuid:
             raise http_error("project_not_found", status_code=404)
-        return proj
+        return project
 
     if session is not None:
         return _query(session)

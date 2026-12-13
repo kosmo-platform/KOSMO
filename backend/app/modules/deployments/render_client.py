@@ -18,7 +18,7 @@ class RenderError(Exception):
         self.status = status
 
 
-def render_id(value: Any, prefix: str) -> str:
+def validate_render_id(value: Any, prefix: str) -> str:
     if not isinstance(value, str) or not re.fullmatch(rf"{prefix}-[a-z0-9]+", value):
         raise RenderError("render_invalid_response")
     return value
@@ -58,7 +58,7 @@ class RenderClient:
         owner = rows[0].get("owner")
         if not isinstance(owner, dict):
             raise RenderError("render_invalid_response")
-        return render_id(owner.get("id"), r"(?:tea|usr)")
+        return validate_render_id(owner.get("id"), r"(?:tea|usr)")
 
     def find_blueprint(self, workspace: str, name: str, repo: str, branch: str) -> str | None:
         params = {"ownerId": workspace, "limit": 100}
@@ -85,7 +85,7 @@ class RenderClient:
             raise RenderError("render_conflict", 409)
         if len(matches) > 1:
             raise RenderError("render_conflict", 409)
-        return render_id(matches[0].get("id"), "exs") if matches else None
+        return validate_render_id(matches[0].get("id"), "exs") if matches else None
 
     def create(self, workspace: str, name: str, repo: str, branch: str, path: str) -> dict:
         return self._request("POST", "/blueprints", json={
@@ -97,16 +97,16 @@ class RenderClient:
         })
 
     def blueprint(self, blueprint_id: str) -> dict:
-        return self._request("GET", f"/blueprints/{render_id(blueprint_id, 'exs')}")
+        return self._request("GET", f"/blueprints/{validate_render_id(blueprint_id, 'exs')}")
 
     def plan(self, blueprint_id: str) -> dict:
-        return self._request("POST", f"/blueprints/{render_id(blueprint_id, 'exs')}/syncs")
+        return self._request("POST", f"/blueprints/{validate_render_id(blueprint_id, 'exs')}/syncs")
 
     def approve(self, blueprint_id: str) -> dict:
-        return self._request("POST", f"/blueprints/{render_id(blueprint_id, 'exs')}/approve", json={})
+        return self._request("POST", f"/blueprints/{validate_render_id(blueprint_id, 'exs')}/approve", json={})
 
     def service(self, service_id: str) -> dict:
-        return self._request("GET", f"/services/{render_id(service_id, 'srv')}")
+        return self._request("GET", f"/services/{validate_render_id(service_id, 'srv')}")
 
     def services_by_name(self, *names: str) -> list[dict]:
         rows = self._request("GET", "/services", params={"name": names, "includePreviews": False, "limit": 100})
@@ -118,7 +118,7 @@ class RenderClient:
 
     def deployment(self, service_id: str) -> dict:
         rows = self._request(
-            "GET", f"/services/{render_id(service_id, 'srv')}/deploys", params={"limit": 1}
+            "GET", f"/services/{validate_render_id(service_id, 'srv')}/deploys", params={"limit": 1}
         )
         if not isinstance(rows, list):
             raise RenderError("render_invalid_response")

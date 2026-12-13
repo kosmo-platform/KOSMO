@@ -73,7 +73,6 @@ def test_codegen_build_prompt_citizen_architecture(tmp_path):
         spec_name="Citas Medicas",
         level="spec",
         stack="fastapi-react",
-        prompt="",
         provider="anthropic",
         model="claude-sonnet-4-5",
         api_keys={},
@@ -115,10 +114,10 @@ def test_codegen_build_prompt_citizen_architecture(tmp_path):
 def test_downstream_fetcher_requirements_propagates_to_dependent_specs():
     """When requirements change, downstream fetcher propagates dependent specs' requirements and own design."""
     source = inspect.getsource(downstream_fetcher.fetch_downstream_generated_artifacts)
-    assert 'if dk == "requirements" and source_spec_id:' in source
-    assert 'source_spec_id in (s.get("dependencies") or [])' in source
-    case_e = source.split('if dk == "requirements"')[1]
-    assert 'docs_by_key_and_spec.get(("design", s_id))' not in case_e
+    assert 'if normalized_doc_key == "requirements" and source_spec_id:' in source
+    assert 'source_spec_id in (spec_item.get("dependencies") or [])' in source
+    case_e = source.split('if normalized_doc_key == "requirements"')[1]
+    assert 'docs_by_key_and_spec.get(("design", spec_id))' not in case_e
     assert 'docs_by_key_and_spec.get(("design", str(source_spec_id)))' in case_e
 
 

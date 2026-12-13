@@ -33,14 +33,14 @@ class AuthService:
         """Fetch profile from DB via SQLAlchemy. Falls back to upsert if row is missing."""
         user_uuid = uuid.UUID(current_user.id)
         with get_sync_session() as session:
-            prof = session.get(Profile, user_uuid)
-            if prof:
+            profile = session.get(Profile, user_uuid)
+            if profile:
                 return ProfileResponse(
-                    id=str(prof.id),
-                    email=prof.email,
-                    display_name=prof.display_name,
-                    avatar_url=prof.avatar_url,
-                    role=prof.role,
+                    id=str(profile.id),
+                    email=profile.email,
+                    display_name=profile.display_name,
+                    avatar_url=profile.avatar_url,
+                    role=profile.role,
                 )
 
         return self._upsert_profile(
@@ -54,18 +54,18 @@ class AuthService:
     def update_profile(self, current_user: CurrentUser, display_name: str) -> ProfileResponse:
         user_uuid = uuid.UUID(current_user.id)
         with get_sync_session() as session:
-            prof = session.get(Profile, user_uuid)
-            if not prof:
+            profile = session.get(Profile, user_uuid)
+            if not profile:
                 raise http_error("profile_not_found", status_code=404)
-            prof.display_name = display_name.strip()
-            prof.updated_at = datetime.now(UTC)
+            profile.display_name = display_name.strip()
+            profile.updated_at = datetime.now(UTC)
             session.flush()
             return ProfileResponse(
-                id=str(prof.id),
-                email=prof.email,
-                display_name=prof.display_name,
-                avatar_url=prof.avatar_url,
-                role=prof.role,
+                id=str(profile.id),
+                email=profile.email,
+                display_name=profile.display_name,
+                avatar_url=profile.avatar_url,
+                role=profile.role,
             )
 
     def _upsert_profile(
@@ -76,25 +76,25 @@ class AuthService:
     ) -> ProfileResponse:
         user_uuid = uuid.UUID(user_id)
         with get_sync_session() as session:
-            prof = session.get(Profile, user_uuid)
-            if prof:
-                prof.email = email or prof.email
-                prof.display_name = display_name or prof.display_name
-                prof.updated_at = datetime.now(UTC)
+            profile = session.get(Profile, user_uuid)
+            if profile:
+                profile.email = email or profile.email
+                profile.display_name = display_name or profile.display_name
+                profile.updated_at = datetime.now(UTC)
             else:
-                prof = Profile(
+                profile = Profile(
                     id=user_uuid,
                     email=email,
                     display_name=display_name,
                     role="user",
                 )
-                session.add(prof)
+                session.add(profile)
             session.flush()
 
             return ProfileResponse(
-                id=str(prof.id),
-                email=prof.email,
-                display_name=prof.display_name,
-                avatar_url=prof.avatar_url,
-                role=prof.role,
+                id=str(profile.id),
+                email=profile.email,
+                display_name=profile.display_name,
+                avatar_url=profile.avatar_url,
+                role=profile.role,
             )

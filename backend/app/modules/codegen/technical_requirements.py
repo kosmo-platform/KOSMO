@@ -605,7 +605,7 @@ def merge_technical_contract_parts(
 
 
 def validate_technical_requirements_document(
-    text: str, requirements_text: str, contract: ArchitectureContract
+    text: str, requirements_text: str
 ) -> tuple[dict[str, Any] | None, list[str]]:
     value = _extract_json(text)
     if value is None:
@@ -822,7 +822,7 @@ def sanitize_e2e_ui_flows(
     )
     issues: list[str] = []
     project_has_setup = "/setup" in (incremental_context or "").lower() or any(
-        str(r).startswith("/setup") for r in (ui.get("routes") or [])
+        str(route).startswith("/setup") for route in (ui.get("routes") or [])
     )
     saw_setup = False
 
