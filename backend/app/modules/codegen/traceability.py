@@ -58,6 +58,7 @@ def build_traceability(
     tasks_text: str,
     *,
     check_artifacts: bool = True,
+    require_tasks: bool = True,
 ) -> TraceabilityReport:
     report = TraceabilityReport(spec_id=str(technical_value.get("spec_id") or "") or None)
     technical = _technical_requirements(technical_value)
@@ -100,7 +101,7 @@ def build_traceability(
                         )
 
     for req_id, req_trace in report.requirements.items():
-        if not req_trace.tasks:
+        if require_tasks and not req_trace.tasks:
             report.issues.append(f"{req_id}: sin tarea asociada")
         if not req_trace.tests or not check_artifacts:
             continue

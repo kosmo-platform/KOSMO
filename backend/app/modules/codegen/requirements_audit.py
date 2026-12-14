@@ -245,6 +245,7 @@ def invoke_audit_batch(
     scope_name: str,
     items: list[tuple[str, str]],
     depth: int = 0,
+    spec_name: str | None = None,
 ) -> list[str]:
     """Ejecuta la auditoría de un lote con halving automático si algún proveedor rechaza el tamaño."""
     from app.modules.agents.common.content_sanitizers import extract_response_text
@@ -252,8 +253,9 @@ def invoke_audit_batch(
 
     code_text = "".join(block for _label, block in items)
     req_slice = requirements_text if len(requirements_text) <= 16_000 else requirements_text[:16_000]
+    effective_spec_name = spec_name or task.spec_name
     human_prompt = (
-        f"=== REQUISITOS EARS ({task.spec_name}) ===\n{req_slice}\n\n"
+        f"=== REQUISITOS EARS ({effective_spec_name}) ===\n{req_slice}\n\n"
         f"=== ÍNDICE COMPLETO DE ARCHIVOS Y SÍMBOLOS DEL MÓDULO (para contexto cruzado) ===\n{symbol_index}\n\n"
         f"=== LOTE ACTUAL ({scope_name.upper()} — no asumas ausente nada que esté en el índice anterior salvo si el símbolo pertenece a este lote) ===\n"
         f"{code_text}"
@@ -277,6 +279,7 @@ def invoke_audit_batch(
                     scope_name=scope_name,
                     items=items[:batch_midpoint],
                     depth=depth + 1,
+                    spec_name=effective_spec_name,
                 )
                 right = invoke_audit_batch(
                     task=task,
@@ -288,6 +291,7 @@ def invoke_audit_batch(
                     scope_name=scope_name,
                     items=items[batch_midpoint:],
                     depth=depth + 1,
+                    spec_name=effective_spec_name,
                 )
                 return left + right
             if len(items) == 1 and len(items[0][1]) > 8_000:
@@ -305,6 +309,7 @@ def invoke_audit_batch(
                         scope_name=scope_name,
                         items=[(f"{label} [a]", "".join(lines[:lines_midpoint]))],
                         depth=depth + 1,
+                        spec_name=effective_spec_name,
                     ) + invoke_audit_batch(
                         task=task,
                         chat_model=chat_model,
@@ -315,6 +320,7 @@ def invoke_audit_batch(
                         scope_name=scope_name,
                         items=[(f"{label} [b]", "".join(lines[lines_midpoint:]))],
                         depth=depth + 1,
+                        spec_name=effective_spec_name,
                     )
         raise
 
@@ -329,6 +335,31 @@ def invoke_audit_batch(
     return gaps
 
 
+def _target_audit_specs(task: CodegenTask) -> list[tuple[str, str, str]]:
+    """Lista `(spec_id, spec_name, requirements_text)` a auditar según el modo."""
+    specs_by_id = {str(s.get("id") or ""): str(s.get("name") or "") for s in (task.specs or [])}
+    if getattr(task, "is_regeneration", False):
+        candidate_ids = list(
+            dict.fromkeys(
+                sid
+                for sid in [*(getattr(task, "regeneration_changed_spec_ids", None) or []), task.spec_id or ""]
+                if sid
+            )
+        )
+    else:
+        candidate_ids = [task.spec_id] if task.spec_id else []
+
+    targets: list[tuple[str, str, str]] = []
+    for sid in candidate_ids:
+        spec_docs = task.documents.get("specs", {}).get(sid, {})
+        requirements_text = str(spec_docs.get("requirements") or "").strip()
+        if not requirements_text:
+            continue
+        spec_name = specs_by_id.get(sid) or (task.spec_name or sid)
+        targets.append((sid, spec_name, requirements_text))
+    return targets
+
+
 def audit_requirements_coverage(
     task: CodegenTask,
     emit_event: Callable[[CodegenTask, CodegenEvent], CodegenEvent | None] | None = None,
@@ -339,14 +370,18 @@ def audit_requirements_coverage(
     api_key = task.api_keys.get(task.provider, "")
     if not api_key:
         return []
-    spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
-    requirements_text = str(spec_docs.get("requirements") or "").strip()
-    if not requirements_text:
+    targets = _target_audit_specs(task)
+    if not targets:
         return []
-    contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
+
     budget_chars = resolve_audit_char_budget(task.provider, task.model)
-    symbol_index, batches = build_audit_batches(task.workspace_dir, contract, budget_chars)
-    if not batches:
+    work_items: list[tuple[str, str, str, list[tuple[str, list[tuple[str, str]]]]]] = []
+    for spec_id, spec_name, requirements_text in targets:
+        contract = ArchitectureContract.for_spec(spec_name, spec_id)
+        symbol_index, batches = build_audit_batches(task.workspace_dir, contract, budget_chars)
+        if batches:
+            work_items.append((spec_name, requirements_text, symbol_index, batches))
+    if not work_items:
         return []
 
     if emit_event is not None:
@@ -379,7 +414,8 @@ def audit_requirements_coverage(
         )
 
         all_gaps: list[str] = []
-        with ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+        total_batches = sum(len(batches) for _, _, _, batches in work_items)
+        with ThreadPoolExecutor(max_workers=min(4, max(1, total_batches))) as pool:
             futures = [
                 pool.submit(
                     invoke_audit_batch,
@@ -391,7 +427,9 @@ def audit_requirements_coverage(
                     symbol_index=symbol_index,
                     scope_name=scope_name,
                     items=items,
+                    spec_name=spec_name,
                 )
+                for spec_name, requirements_text, symbol_index, batches in work_items
                 for scope_name, items in batches
             ]
             for batch_future in futures:

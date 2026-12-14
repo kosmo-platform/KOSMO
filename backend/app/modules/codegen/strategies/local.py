@@ -26,6 +26,9 @@ class LocalStrategy(CodegenStrategy):
         engine: CodegenEngine,
         task: CodegenTask,
         prompt_override: str | None = None,
+        *,
+        prepare_workspace: bool | None = None,
+        status_message: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[CodegenEvent | None] = asyncio.Queue()
@@ -43,11 +46,12 @@ class LocalStrategy(CodegenStrategy):
                 loop.call_soon_threadsafe(queue.put_nowait, None)
                 loop.call_soon_threadsafe(done.set)
 
-        if prompt_override is None:
+        should_prepare = (prompt_override is None) if prepare_workspace is None else prepare_workspace
+        if should_prepare:
             engine.prepare(handle.workspace_dir, task)
-            yield status_event("running", "opencode iniciado")
+            yield status_event("running", status_message or "opencode iniciado")
         else:
-            yield status_event("running", "opencode iniciado para autocorrección")
+            yield status_event("running", status_message or "opencode iniciado para autocorrección")
 
         worker_future = loop.run_in_executor(None, runner)
         async for codegen_event in stream_worker_events_with_timeout(

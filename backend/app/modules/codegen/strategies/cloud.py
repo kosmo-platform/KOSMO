@@ -21,6 +21,9 @@ class CloudSandboxStrategy(CodegenStrategy):
         engine: CodegenEngine,
         task: CodegenTask,
         prompt_override: str | None = None,
+        *,
+        prepare_workspace: bool | None = None,
+        status_message: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         raise NotImplementedError("CloudSandboxStrategy no implementada (firma)")
 

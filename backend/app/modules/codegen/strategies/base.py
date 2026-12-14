@@ -26,6 +26,9 @@ class CodegenStrategy(ABC):
         engine: CodegenEngine,
         task: CodegenTask,
         prompt_override: str | None = None,
+        *,
+        prepare_workspace: bool | None = None,
+        status_message: str | None = None,
     ) -> AsyncIterator[CodegenEvent]:
         """Ejecuta la generación streameando eventos; único punto que toca al engine."""
 

@@ -2065,60 +2065,133 @@ def _find_test(name: str, texts: dict[str, str]) -> tuple[bool, bool]:
     return False, False
 
 
+def _regeneration_plan_traceability_issues(workspace: Path) -> list[str]:
+    """Verifica trazabilidad sobre `.kosmo/regeneration_plan.md` y tests de specs modificadas."""
+    plan_path = workspace / ".kosmo" / "regeneration_plan.md"
+    if not plan_path.exists():
+        return []
+    plan_text = read_generated_text(plan_path)
+    issues: list[str] = []
+    heading_re = re.compile(r"(?m)^###\s+((?:REGEN-)?TASK-[^\n]+)\n")
+    matches = list(heading_re.finditer(plan_text))
+    for match_idx, match in enumerate(matches):
+        block_end = matches[match_idx + 1].start() if match_idx + 1 < len(matches) else len(plan_text)
+        task_id = match.group(1).split(":", 1)[0].strip()
+        block = plan_text[match.end() : block_end]
+        fields = {
+            field_key.strip().lower(): field_val.strip()
+            for field_key, field_val in TASK_FIELD_RE.findall(block)
+        }
+        action = (fields.get("acción") or fields.get("accion") or fields.get("action") or "").lower()
+        if any(token in action for token in ("delete", "eliminar", "remove", "borrar", "migration", "migracion", "migración")):
+            continue
+        archivo = fields.get("archivo", "") or fields.get("archivos", "")
+        paths = sorted({p.rstrip(".,;:)`") for p in TASK_PATH_RE.findall(archivo)}) or sorted(
+            {p.rstrip(".,;:)`") for p in TASK_PATH_RE.findall(block)}
+        )
+        for rel_path in paths:
+            candidate = workspace / rel_path.rstrip("/")
+            if rel_path.endswith("/"):
+                if not candidate.is_dir():
+                    issues.append(f"{task_id}: falta el directorio declarado '{rel_path}'.")
+            elif not candidate.exists():
+                issues.append(f"{task_id}: no existe el archivo declarado '{rel_path}'.")
+    return issues
+
+
 def standalone_traceability_issues(workspace: Path, spec_id: str | None) -> list[str]:
     """Valida trazabilidad requisito->tarea->archivo->test usando solo archivos en disco."""
     if not spec_id:
         return []
+    regen_plan_path = workspace / ".kosmo" / "regeneration_plan.md"
+    is_regen_plan_mode = regen_plan_path.exists()
     tech_path = workspace / ".kosmo" / "specs" / spec_id / "technical_requirements.json"
     tasks_path = workspace / "specs" / spec_id / "tasks.md"
-    if not tech_path.exists():
-        return []
-    try:
-        tech = json.loads(read_generated_text(tech_path))
-    except (OSError, ValueError, TypeError):
-        return ["El contrato técnico oculto no es un JSON válido."]
 
     issues: list[str] = []
-    requirements: dict[str, dict[str, Any]] = {}
-    for item in tech.get("requirements", []) or []:
-        if isinstance(item, dict) and item.get("id"):
-            requirements[str(item["id"]).upper()] = item
+    if is_regen_plan_mode:
+        issues.extend(_regeneration_plan_traceability_issues(workspace))
 
-    tasks_text = read_generated_text(tasks_path) if tasks_path.exists() else ""
-    covered_reqs: set[str] = set()
-    if tasks_text:
-        matches = list(TASK_HEADING_RE.finditer(tasks_text))
-        for match_idx, match in enumerate(matches):
-            block_end = matches[match_idx + 1].start() if match_idx + 1 < len(matches) else len(tasks_text)
-            task_id = match.group(1).strip()
-            block = tasks_text[match.end():block_end]
-            fields = {field_key.strip(): field_val.strip() for field_key, field_val in TASK_FIELD_RE.findall(block)}
-            raw_reqs = " ".join([fields.get("Requisito Satisfecho", ""), fields.get("Requisitos", ""), block])
-            req_ids = {f"REQ-{int(req_num):02d}" for req_num in TASK_REQ_RE.findall(raw_reqs)}
-            covered_reqs.update(req_ids)
-            archivo = fields.get("Archivo", "") or fields.get("Archivos", "")
-            paths = sorted({declared_path.rstrip(".,;:)") for declared_path in TASK_PATH_RE.findall(archivo)}) or sorted(
-                {declared_path.rstrip(".,;:)") for declared_path in TASK_PATH_RE.findall(block)}
-            )
-            for rel_path in paths:
-                candidate = workspace / rel_path.rstrip("/")
-                if rel_path.endswith("/"):
-                    if not candidate.is_dir():
-                        issues.append(f"{task_id}: falta el directorio declarado '{rel_path}'.")
-                elif not candidate.exists():
-                    issues.append(f"{task_id}: no existe el archivo declarado '{rel_path}'.")
+    spec_ids_to_check = [spec_id]
+    if is_regen_plan_mode:
+        changes_brief_path = workspace / ".kosmo" / "regeneration_changes.md"
+        if changes_brief_path.exists():
+            brief_text = read_generated_text(changes_brief_path)
+            for changed_sid in re.findall(r"--- CHANGES FOR SPEC '[^']+' \(`([^`]+)`", brief_text):
+                if changed_sid and changed_sid not in spec_ids_to_check:
+                    spec_ids_to_check.append(changed_sid)
 
     test_texts = collect_generated_test_sources(workspace)
-    for req_id, item in requirements.items():
-        if tasks_text and req_id not in covered_reqs:
-            issues.append(f"Trazabilidad: {req_id} sin tarea asociada en specs/{spec_id}/tasks.md.")
-        tests = sorted({name for raw in item.get("required_tests") or [] for name in TEST_NAME_RE.findall(str(raw))})
-        for test_name in tests:
-            exists, assertive = _find_test(test_name, test_texts)
-            if not exists:
-                issues.append(f"Trazabilidad: {test_name} requerido por {req_id} no encontrado en tests.")
-            elif not assertive:
-                issues.append(f"Trazabilidad: {test_name} no contiene una assertion verificable.")
+    if not is_regen_plan_mode and not tech_path.exists():
+        return []
+
+    if not is_regen_plan_mode:
+        try:
+            tech = json.loads(read_generated_text(tech_path))
+        except (OSError, ValueError, TypeError):
+            return ["El contrato técnico oculto no es un JSON válido."]
+
+        requirements: dict[str, dict[str, Any]] = {}
+        for item in tech.get("requirements", []) or []:
+            if isinstance(item, dict) and item.get("id"):
+                requirements[str(item["id"]).upper()] = item
+
+        tasks_text = read_generated_text(tasks_path) if tasks_path.exists() else ""
+        covered_reqs: set[str] = set()
+        if tasks_text:
+            matches = list(TASK_HEADING_RE.finditer(tasks_text))
+            for match_idx, match in enumerate(matches):
+                block_end = matches[match_idx + 1].start() if match_idx + 1 < len(matches) else len(tasks_text)
+                task_id = match.group(1).strip()
+                block = tasks_text[match.end():block_end]
+                fields = {field_key.strip(): field_val.strip() for field_key, field_val in TASK_FIELD_RE.findall(block)}
+                raw_reqs = " ".join([fields.get("Requisito Satisfecho", ""), fields.get("Requisitos", ""), block])
+                req_ids = {f"REQ-{int(req_num):02d}" for req_num in TASK_REQ_RE.findall(raw_reqs)}
+                covered_reqs.update(req_ids)
+                archivo = fields.get("Archivo", "") or fields.get("Archivos", "")
+                paths = sorted({declared_path.rstrip(".,;:)") for declared_path in TASK_PATH_RE.findall(archivo)}) or sorted(
+                    {declared_path.rstrip(".,;:)") for declared_path in TASK_PATH_RE.findall(block)}
+                )
+                for rel_path in paths:
+                    candidate = workspace / rel_path.rstrip("/")
+                    if rel_path.endswith("/"):
+                        if not candidate.is_dir():
+                            issues.append(f"{task_id}: falta el directorio declarado '{rel_path}'.")
+                    elif not candidate.exists():
+                        issues.append(f"{task_id}: no existe el archivo declarado '{rel_path}'.")
+
+        for req_id, item in requirements.items():
+            if tasks_text and req_id not in covered_reqs:
+                issues.append(f"Trazabilidad: {req_id} sin tarea asociada en specs/{spec_id}/tasks.md.")
+            tests = sorted({name for raw in item.get("required_tests") or [] for name in TEST_NAME_RE.findall(str(raw))})
+            for test_name in tests:
+                exists, assertive = _find_test(test_name, test_texts)
+                if not exists:
+                    issues.append(f"Trazabilidad: {test_name} requerido por {req_id} no encontrado en tests.")
+                elif not assertive:
+                    issues.append(f"Trazabilidad: {test_name} no contiene una assertion verificable.")
+        return issues
+
+    for sid in spec_ids_to_check:
+        sid_tech_path = workspace / ".kosmo" / "specs" / sid / "technical_requirements.json"
+        if not sid_tech_path.exists():
+            continue
+        try:
+            tech = json.loads(read_generated_text(sid_tech_path))
+        except (OSError, ValueError, TypeError):
+            issues.append(f"El contrato técnico oculto de {sid} no es un JSON válido.")
+            continue
+        for item in tech.get("requirements", []) or []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            req_id = str(item["id"]).upper()
+            tests = sorted({name for raw in item.get("required_tests") or [] for name in TEST_NAME_RE.findall(str(raw))})
+            for test_name in tests:
+                exists, assertive = _find_test(test_name, test_texts)
+                if not exists:
+                    issues.append(f"Trazabilidad ({sid}): {test_name} requerido por {req_id} no encontrado en tests.")
+                elif not assertive:
+                    issues.append(f"Trazabilidad ({sid}): {test_name} no contiene una assertion verificable.")
     return issues
 
 

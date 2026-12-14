@@ -522,7 +522,38 @@ def collect_static_and_contract_issues(
     non_blocking: list[str] = []
     warnings: list[str] = list(deploy_contract_warnings(workspace_dir))
 
-    if task.spec_id:
+    if task.spec_id and getattr(task, "is_regeneration", False):
+        non_blocking.extend(
+            f"Tarea incumplida: {issue}"
+            for issue in static_gates._regeneration_plan_traceability_issues(workspace_dir)
+        )
+        specs_to_trace = list(
+            dict.fromkeys(
+                sid
+                for sid in [*(getattr(task, "regeneration_changed_spec_ids", None) or []), task.spec_id]
+                if sid
+            )
+        )
+        for trace_sid in specs_to_trace:
+            sid_docs = task.documents.get("specs", {}).get(trace_sid, {})
+            technical_raw = str(sid_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+            if not technical_raw:
+                continue
+            try:
+                technical_value = json.loads(technical_raw)
+                trace = build_traceability(
+                    workspace_dir,
+                    technical_value,
+                    "",
+                    require_tasks=False,
+                )
+                if trace_sid == task.spec_id:
+                    telemetry_and_persistence.persist_traceability(task, technical_value, trace)
+                for issue in trace.issues:
+                    non_blocking.append(f"Trazabilidad ({trace_sid}): {issue}")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                structural.append(f"El contrato técnico oculto de {trace_sid} no es un JSON válido.")
+    elif task.spec_id:
         spec_docs = task.documents.get("specs", {}).get(task.spec_id, {})
         tasks_valid = spec_docs.get("tasks_valid") is not False
         tasks_text = str(spec_docs.get("tasks") or "") if tasks_valid else ""

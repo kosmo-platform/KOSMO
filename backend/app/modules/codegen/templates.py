@@ -1599,6 +1599,10 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
             )
 
     write_kosmo_verification_assets(workspace, task, docs)
+    if getattr(task, "is_regeneration", False):
+        from app.modules.codegen.regeneration_plan import write_regeneration_changes_brief
+
+        write_regeneration_changes_brief(workspace, task, build_project_context(task, workspace))
 
     # AGENTS.md del workspace (reglas + DAG + steering + despliegue)
     dag_lines = "\n".join(

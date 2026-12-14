@@ -45,6 +45,8 @@ from app.db.session import get_sync_session
 from app.modules.api_keys.service import ApiKeysService
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.codegen import (
+    regeneration_plan,
+    regeneration_prompts,
     requirements_audit,
     static_gates,
     technical_planning,
@@ -225,11 +227,19 @@ class CodegenService:
             busy = self.get_active_generation(project_id) is not None
             if should_plan_spec:
                 try:
-                    is_regeneration = lock_guard.assert_codegen_allowed(
+                    lock_result = lock_guard.assert_codegen_allowed(
                         spec_id, busy, mode=payload.mode
                     )
                 except LockedError as exc:
                     raise CodegenError(exc.code, exc.message, 409) from exc
+                is_regeneration = (
+                    lock_result
+                    if isinstance(lock_result, bool)
+                    else (
+                        payload.mode == "regenerate"
+                        or (payload.mode == "auto" and spec_id in implemented_spec_ids)
+                    )
+                )
             else:
                 is_regeneration = payload.mode == "regenerate" or (
                     payload.mode == "auto" and spec_id in implemented_spec_ids
@@ -332,8 +342,7 @@ class CodegenService:
                             str(workspace_dir),
                             pull_if_present=True,
                         )
-                technical_planning.ensure_technical_requirements(**planning_kwargs)
-                technical_planning.ensure_headless_tasks(**planning_kwargs)
+                self._run_planning_bundle(planning_kwargs)
 
         task = CodegenTask(
             user_id=user_id,
@@ -567,6 +576,8 @@ class CodegenService:
         *,
         prompt_override: str | None = None,
         allow_session_fallback: bool = False,
+        prepare_workspace: bool | None = None,
+        status_message: str | None = None,
     ) -> dict[str, Any] | None:
         """Consume eventos de strategy.execute propagando SSE, usage y errores fatales."""
         from app.modules.codegen.engine import _classify_provider_error
@@ -575,7 +586,13 @@ class CodegenService:
         last_transient: CodegenEvent | None = None
         progress_after_transient = False
 
-        async for codegen_event in strategy.execute(handle, engine, task, prompt_override=prompt_override):
+        execute_kwargs: dict[str, Any] = {"prompt_override": prompt_override}
+        if prepare_workspace is not None:
+            execute_kwargs["prepare_workspace"] = prepare_workspace
+        if status_message is not None:
+            execute_kwargs["status_message"] = status_message
+
+        async for codegen_event in strategy.execute(handle, engine, task, **execute_kwargs):
             if codegen_event.kind == "usage":
                 telemetry_and_persistence.accumulate_usage(task, codegen_event.payload)
                 continue
@@ -737,42 +754,63 @@ class CodegenService:
                     task, strategy, handle, planning_repo_synced=planning_repo_synced
                 )
 
-                initial_generation_started_ms = int(time.time() * 1000)
-                terminal_error = await self._consume_execution_stream(handle, engine, task, strategy)
-                if task.cancel_requested:
-                    outcome = _abort_cancelled()
-                    return
-                if not task.session_id:
-                    task.session_id = resolve_workspace_session_id(
-                        task.workspace_dir, since_ms=initial_generation_started_ms
+                if getattr(task, "is_regeneration", False):
+                    baseline_hashes = regeneration_plan.capture_workspace_file_hashes(task.workspace_dir)
+                    baseline_migrations = workspace_git.baseline_migration_files(task.workspace_dir)
+                    terminal_error = await self._run_two_phase_regeneration(
+                        handle=handle,
+                        engine=engine,
+                        task=task,
+                        strategy=strategy,
+                        baseline_hashes=baseline_hashes,
+                        baseline_migrations=baseline_migrations,
                     )
-                if terminal_error:
-                    outcome = terminal_error["code"] or "error"
-                    telemetry_and_persistence.persist_generation_state_safely(
-                        task, artifacts, {}, status=outcome, generated=False, error=terminal_error["message"]
-                    )
-                    return
+                    if task.cancel_requested:
+                        outcome = _abort_cancelled()
+                        return
+                    if terminal_error:
+                        outcome = terminal_error["code"] or "error"
+                        telemetry_and_persistence.persist_generation_state_safely(
+                            task, artifacts, {}, status=outcome, generated=False, error=terminal_error["message"]
+                        )
+                        return
+                else:
+                    initial_generation_started_ms = int(time.time() * 1000)
+                    terminal_error = await self._consume_execution_stream(handle, engine, task, strategy)
+                    if task.cancel_requested:
+                        outcome = _abort_cancelled()
+                        return
+                    if not task.session_id:
+                        task.session_id = resolve_workspace_session_id(
+                            task.workspace_dir, since_ms=initial_generation_started_ms
+                        )
+                    if terminal_error:
+                        outcome = terminal_error["code"] or "error"
+                        telemetry_and_persistence.persist_generation_state_safely(
+                            task, artifacts, {}, status=outcome, generated=False, error=terminal_error["message"]
+                        )
+                        return
 
-                # Deploy config canónico, gates .kosmo/, .gitignore y scaffold (se reescribe si el agente lo tocó)
-                write_deploy_files(task.workspace_dir, task)
-                write_base_scaffold(task.workspace_dir, task)
-                write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
-                write_workspace_gitignore(task.workspace_dir)
-                baseline_migrations = workspace_git.baseline_migration_files(task.workspace_dir)
+                    # Deploy config canónico, gates .kosmo/, .gitignore y scaffold (se reescribe si el agente lo tocó)
+                    write_deploy_files(task.workspace_dir, task)
+                    write_base_scaffold(task.workspace_dir, task)
+                    write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
+                    write_workspace_gitignore(task.workspace_dir)
+                    baseline_migrations = workspace_git.baseline_migration_files(task.workspace_dir)
 
-                terminal_continuation_error = await self._continue_incomplete_tasks_if_needed(
-                    task,
-                    handle=handle,
-                    engine=engine,
-                    strategy=strategy,
-                    baseline_migrations=baseline_migrations,
-                )
-                if terminal_continuation_error is not None:
-                    outcome, error_message = terminal_continuation_error
-                    telemetry_and_persistence.persist_generation_state_safely(
-                        task, artifacts, {}, status=outcome, generated=False, error=error_message
+                    terminal_continuation_error = await self._continue_incomplete_tasks_if_needed(
+                        task,
+                        handle=handle,
+                        engine=engine,
+                        strategy=strategy,
+                        baseline_migrations=baseline_migrations,
                     )
-                    return
+                    if terminal_continuation_error is not None:
+                        outcome, error_message = terminal_continuation_error
+                        telemetry_and_persistence.persist_generation_state_safely(
+                            task, artifacts, {}, status=outcome, generated=False, error=error_message
+                        )
+                        return
 
                 if task.cancel_requested:
                     outcome = _abort_cancelled()
@@ -905,11 +943,11 @@ class CodegenService:
                         pull_if_present=True,
                     )
                 )
-        self._emit_and_record_event(task, status_event("queued", "Sintetizando contrato técnico..."))
-        await asyncio.to_thread(technical_planning.ensure_technical_requirements, **planning_kwargs)
-        if not task.cancel_requested:
-            self._emit_and_record_event(task, status_event("queued", "Planificando tareas de implementación..."))
-            await asyncio.to_thread(technical_planning.ensure_headless_tasks, **planning_kwargs)
+        await asyncio.to_thread(
+            self._run_planning_bundle,
+            planning_kwargs,
+            emit_status=lambda message: self._emit_and_record_event(task, status_event("queued", message)),
+        )
         task._pending_planning = None
         return planning_repo_synced
 
@@ -998,6 +1036,344 @@ class CodegenService:
         from app.core.pricing import PricingCatalogService
 
         PricingCatalogService.mark_code_limited(task.provider, task.model)
+
+    @staticmethod
+    def _run_planning_bundle(
+        planning_kwargs: dict[str, Any],
+        *,
+        emit_status: Any = None,
+    ) -> None:
+        """Ejecuta síntesis de contrato técnico y plan de tareas según el modo de generación."""
+        is_regen = bool(planning_kwargs.get("is_regeneration"))
+        if is_regen:
+            if emit_status is not None:
+                emit_status("Actualizando contratos técnicos afectados...")
+            changed_entries = [
+                entry
+                for entry in (planning_kwargs.get("regeneration_spec_changes") or [])
+                if getattr(entry, "has_changes", False)
+            ]
+            specs_by_id = {
+                str(spec_entry.get("id") or ""): spec_entry
+                for spec_entry in (planning_kwargs.get("specs") or [])
+            }
+            for change_entry in changed_entries:
+                spec_meta = specs_by_id.get(change_entry.spec_id, {})
+                entry_kwargs = {
+                    **planning_kwargs,
+                    "spec_id": change_entry.spec_id,
+                    "spec_name": change_entry.spec_name,
+                    "spec_description": str(
+                        spec_meta.get("description") or planning_kwargs.get("spec_description") or ""
+                    ),
+                    "spec_dependencies": list(
+                        spec_meta.get("dependencies") or planning_kwargs.get("spec_dependencies") or []
+                    ),
+                }
+                technical_planning.ensure_technical_requirements(**entry_kwargs)
+            frontier_id = str(planning_kwargs.get("spec_id") or "")
+            if frontier_id and frontier_id not in {entry.spec_id for entry in changed_entries}:
+                frontier_docs = (planning_kwargs.get("documents") or {}).get("specs", {}).get(frontier_id, {})
+                if not frontier_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY):
+                    technical_planning.ensure_technical_requirements(**planning_kwargs)
+            return
+
+        if emit_status is not None:
+            emit_status("Sintetizando contrato técnico...")
+        technical_planning.ensure_technical_requirements(**planning_kwargs)
+        if emit_status is not None:
+            emit_status("Planificando tareas de implementación...")
+        technical_planning.ensure_headless_tasks(**planning_kwargs)
+
+    async def _consume_with_session_fallback(
+        self,
+        handle: Any,
+        engine: OpenCodeEngine,
+        task: CodegenTask,
+        strategy: Any,
+        *,
+        prompt_override: str,
+        fallback_prompt_builder: Any = None,
+        prepare_workspace: bool = False,
+        status_message: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Ejecuta un turno reusando `--session` y cae a sesión limpia ante `agent_error`."""
+        turn_started_ms = int(time.time() * 1000)
+        had_session = bool(task.session_id)
+        err = await self._consume_execution_stream(
+            handle,
+            engine,
+            task,
+            strategy,
+            prompt_override=prompt_override,
+            allow_session_fallback=had_session,
+            prepare_workspace=prepare_workspace,
+            status_message=status_message,
+        )
+        if (
+            not task.cancel_requested
+            and err
+            and had_session
+            and err.get("code") == "agent_error"
+        ):
+            task.session_id = None
+            turn_started_ms = int(time.time() * 1000)
+            clean_prompt = fallback_prompt_builder() if fallback_prompt_builder is not None else prompt_override
+            err = await self._consume_execution_stream(
+                handle,
+                engine,
+                task,
+                strategy,
+                prompt_override=clean_prompt,
+                prepare_workspace=prepare_workspace,
+                status_message=status_message,
+            )
+        if not task.cancel_requested and not task.session_id:
+            task.session_id = resolve_workspace_session_id(
+                task.workspace_dir, since_ms=turn_started_ms
+            )
+        if err and err.get("_unpublished_event") is not None:
+            self._emit_and_record_event(task, err["_unpublished_event"])
+        return err
+
+    async def _continue_incomplete_regeneration_if_needed(
+        self,
+        task: CodegenTask,
+        *,
+        handle: Any,
+        engine: OpenCodeEngine,
+        strategy: CodegenStrategy,
+        baseline_hashes: dict[str, str],
+        baseline_migrations: set[str],
+        max_continuations: int = 8,
+    ) -> dict[str, Any] | None:
+        """Reanuda en micro-lotes cuando Fase 2 se corta antes de aplicar todas las `REGEN-TASK-XX`."""
+        plan_path = task.workspace_dir / regeneration_plan.REGENERATION_PLAN_RELATIVE_PATH
+        plan_text = plan_path.read_text(encoding="utf-8") if plan_path.exists() else ""
+        if not plan_text.strip() or regeneration_plan.NO_CODE_IMPACT_MARKER in plan_text:
+            return None
+
+        pending_tasks = regeneration_plan.pending_regeneration_tasks(
+            task.workspace_dir, plan_text, baseline_hashes, baseline_migrations
+        )
+        if not pending_tasks and regeneration_plan.capture_workspace_file_hashes(task.workspace_dir) == baseline_hashes:
+            pending_tasks = [
+                f"No se modificó ningún archivo en src/; ejecuta las tareas de {regeneration_plan.REGENERATION_PLAN_RELATIVE_PATH}."
+            ]
+        if not pending_tasks or task.cancel_requested:
+            return None
+
+        stalled_turns = 0
+        batch_size = 3
+        for turn in range(1, max_continuations + 1):
+            if task.cancel_requested or not pending_tasks:
+                break
+            before_fingerprint = workspace_git.workspace_non_e2e_fingerprint(
+                task.workspace_dir, ignore_migrations_after=baseline_migrations
+            )
+            effective_batch = min(batch_size, len(pending_tasks))
+            self._emit_and_record_event(
+                task,
+                status_event(
+                    "running",
+                    f"Regeneración pendiente en {len(pending_tasks)} tarea(s); continuando lote de {effective_batch} (turno {turn}/{max_continuations})...",
+                ),
+            )
+            total_input_tokens = (
+                task.input_tokens + task.cached_input_tokens + task.cache_creation_tokens
+            )
+            if total_input_tokens > 10_000_000:
+                task.session_id = None
+            continuation_prompt = regeneration_prompts.build_regeneration_continuation_prompt(
+                task,
+                pending_tasks,
+                turn=turn,
+                max_turns=max_continuations,
+                batch_size=batch_size,
+            )
+            turn_start_seq = task.seq_counter
+            err = await self._consume_with_session_fallback(
+                handle,
+                engine,
+                task,
+                strategy,
+                prompt_override=continuation_prompt,
+                prepare_workspace=False,
+                status_message=f"continuando regeneración ({turn}/{max_continuations})...",
+            )
+            if task.cancel_requested:
+                return None
+            if err:
+                return err
+
+            write_deploy_files(task.workspace_dir, task)
+            write_base_scaffold(task.workspace_dir, task)
+            write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
+            write_workspace_gitignore(task.workspace_dir)
+
+            plan_text = plan_path.read_text(encoding="utf-8") if plan_path.exists() else plan_text
+            pending_tasks = regeneration_plan.pending_regeneration_tasks(
+                task.workspace_dir, plan_text, baseline_hashes, baseline_migrations
+            )
+            if self._turn_had_model_refusal(task, turn_start_seq):
+                task.session_id = None
+                previous_batch = batch_size
+                batch_size = max(1, batch_size - 1)
+                self._mark_model_code_limited(task)
+            else:
+                previous_batch = batch_size
+
+            after_fingerprint = workspace_git.workspace_non_e2e_fingerprint(
+                task.workspace_dir, ignore_migrations_after=baseline_migrations
+            )
+            if after_fingerprint == before_fingerprint:
+                stalled_turns += 1
+                max_stalls = 3 if previous_batch > 1 else 2
+                if stalled_turns >= max_stalls:
+                    break
+            else:
+                stalled_turns = 0
+        return None
+
+    async def _run_two_phase_regeneration(
+        self,
+        *,
+        handle: Any,
+        engine: OpenCodeEngine,
+        task: CodegenTask,
+        strategy: CodegenStrategy,
+        baseline_hashes: dict[str, str],
+        baseline_migrations: set[str],
+    ) -> dict[str, Any] | None:
+        """Ejecuta regeneración en 2 fases: (1) análisis y plan en disco, (2) ejecución con `--session`."""
+        analysis_prompt = regeneration_prompts.build_regeneration_analysis_prompt(task)
+        err = await self._consume_with_session_fallback(
+            handle,
+            engine,
+            task,
+            strategy,
+            prompt_override=analysis_prompt,
+            prepare_workspace=True,
+            status_message="analizando impacto en código y planificando regeneración...",
+        )
+        if task.cancel_requested or err:
+            return err
+
+        plan_path = task.workspace_dir / regeneration_plan.REGENERATION_PLAN_RELATIVE_PATH
+        plan_text = plan_path.read_text(encoding="utf-8") if plan_path.exists() else ""
+        plan_issues = (
+            regeneration_plan.validate_regeneration_plan(plan_text, task, task.workspace_dir)
+            if plan_text.strip()
+            else [f"Falta crear {regeneration_plan.REGENERATION_PLAN_RELATIVE_PATH}."]
+        )
+
+        for retry_idx in range(1, 3):
+            if not plan_issues or task.cancel_requested:
+                break
+            self._emit_and_record_event(
+                task,
+                status_event(
+                    "running",
+                    f"Ajustando plan incremental en {regeneration_plan.REGENERATION_PLAN_RELATIVE_PATH} (intento {retry_idx}/2)...",
+                ),
+            )
+            retry_prompt = regeneration_prompts.build_regeneration_analysis_prompt(
+                task, validation_errors=plan_issues
+            )
+            err = await self._consume_with_session_fallback(
+                handle,
+                engine,
+                task,
+                strategy,
+                prompt_override=retry_prompt,
+                prepare_workspace=False,
+                status_message="completando análisis y plan incremental...",
+            )
+            if task.cancel_requested or err:
+                return err
+            plan_text = plan_path.read_text(encoding="utf-8") if plan_path.exists() else ""
+            plan_issues = (
+                regeneration_plan.validate_regeneration_plan(plan_text, task, task.workspace_dir)
+                if plan_text.strip()
+                else [f"Falta crear {regeneration_plan.REGENERATION_PLAN_RELATIVE_PATH}."]
+            )
+
+        if not plan_text.strip():
+            return {
+                "code": "regeneration_plan_missing",
+                "message": f"El agente no generó el plan incremental ({regeneration_plan.REGENERATION_PLAN_RELATIVE_PATH}).",
+            }
+
+        _, parsed_tasks = regeneration_plan.parse_regeneration_plan(plan_text)
+        if regeneration_plan.NO_CODE_IMPACT_MARKER in plan_text and not parsed_tasks:
+            self._emit_and_record_event(
+                task,
+                event("text", text="Análisis completado: los cambios documentales no requieren cambios en código."),
+            )
+            write_deploy_files(task.workspace_dir, task)
+            write_base_scaffold(task.workspace_dir, task)
+            write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
+            write_workspace_gitignore(task.workspace_dir)
+            return None
+
+        if not parsed_tasks:
+            return {
+                "code": "regeneration_plan_invalid",
+                "message": f"Plan incremental inválido en {regeneration_plan.REGENERATION_PLAN_RELATIVE_PATH}: {'; '.join(plan_issues)}",
+            }
+
+        if plan_issues:
+            self._emit_and_record_event(
+                task,
+                event("text", text=f"▲ Plan incremental con observaciones menores: {'; '.join(plan_issues[:4])}"),
+            )
+
+        plan_summary = ", ".join(f"{item.task_id}({item.action})" for item in parsed_tasks[:10])
+        self._emit_and_record_event(
+            task,
+            event("text", text=f"Plan de regeneración ({len(parsed_tasks)} tareas): {plan_summary}"),
+        )
+
+        total_input_tokens = (
+            task.input_tokens + task.cached_input_tokens + task.cache_creation_tokens
+        )
+        if total_input_tokens > 6_000_000 or not task.session_id:
+            task.session_id = None
+            session_continued = False
+        else:
+            session_continued = True
+
+        exec_prompt = regeneration_prompts.build_regeneration_execution_prompt(
+            task, session_continued=session_continued
+        )
+        err = await self._consume_with_session_fallback(
+            handle,
+            engine,
+            task,
+            strategy,
+            prompt_override=exec_prompt,
+            fallback_prompt_builder=lambda: regeneration_prompts.build_regeneration_execution_prompt(
+                task, session_continued=False
+            ),
+            prepare_workspace=False,
+            status_message="ejecutando plan de regeneración sobre código existente...",
+        )
+        if task.cancel_requested or err:
+            return err
+
+        write_deploy_files(task.workspace_dir, task)
+        write_base_scaffold(task.workspace_dir, task)
+        write_kosmo_verification_assets(task.workspace_dir, task, overwrite_manifest=False)
+        write_workspace_gitignore(task.workspace_dir)
+
+        return await self._continue_incomplete_regeneration_if_needed(
+            task,
+            handle=handle,
+            engine=engine,
+            strategy=strategy,
+            baseline_hashes=baseline_hashes,
+            baseline_migrations=baseline_migrations,
+        )
 
     async def _continue_incomplete_tasks_if_needed(
         self,
