@@ -28,6 +28,7 @@ from app.core.config import settings
 from app.core.crypto import redact_secrets
 from app.core.git_security import GIT_ENV_ALLOWLIST
 from app.modules.agents.llm_errors import (
+    _detect_provider,
     is_insufficient_balance_error,
     is_invalid_api_key_error,
     is_model_unavailable_error,
@@ -151,27 +152,41 @@ def _extract_error_status_code(exc: BaseException) -> Any:
     return None
 
 
-def classify_provider_error(raw_msg: str, status_code: Any = None) -> tuple[str, str] | None:
+def classify_provider_error(
+    raw_msg: str,
+    status_code: Any = None,
+    *,
+    provider: str = "",
+) -> tuple[str, str] | None:
     raw_text = raw_msg or ""
     msg_lower = raw_text.lower()
     numeric_status = status_code if isinstance(status_code, int) else None
+    canonical_provider, provider_label, _ = _detect_provider(provider, raw_text)
+    has_named_provider = canonical_provider != "unknown"
     if is_insufficient_balance_error(msg_lower, numeric_status) or _HTTP_402_RE.search(raw_text):
-        return (
-            "insufficient_balance",
-            "Saldo o créditos insuficientes en el proveedor de IA. Por favor recargue créditos en la plataforma del proveedor para continuar.",
+        msg = (
+            f"Saldo o créditos insuficientes en {provider_label}. "
+            f"Por favor recargue créditos en la plataforma de {provider_label} para continuar."
+            if has_named_provider
+            else "Saldo o créditos insuficientes en el proveedor de IA. Por favor recargue créditos en la plataforma del proveedor para continuar."
         )
+        return ("insufficient_balance", msg)
     if is_invalid_api_key_error(msg_lower, numeric_status, include_forbidden=False):
-        return (
-            "invalid_api_key",
-            "Clave de API de IA inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración.",
+        msg = (
+            f"Clave de API de {provider_label} inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración."
+            if has_named_provider
+            else "Clave de API de IA inválida o rechazada por el proveedor. Por favor verifique su API Key en la configuración."
         )
+        return ("invalid_api_key", msg)
     if is_model_unavailable_error(
         msg_lower, numeric_status, ignore_access_denied_does_not_exist=True
     ):
-        return (
-            "model_not_found",
-            "El modelo seleccionado no está disponible o fue deprecado por el proveedor. Verifica la configuración del agente o selecciona otro modelo.",
+        msg = (
+            f"El modelo seleccionado en {provider_label} no está disponible o fue deprecado por el proveedor. Verifica la configuración del agente o selecciona otro modelo."
+            if has_named_provider
+            else "El modelo seleccionado no está disponible o fue deprecado por el proveedor. Verifica la configuración del agente o selecciona otro modelo."
         )
+        return ("model_not_found", msg)
     return None
 
 
@@ -251,6 +266,7 @@ class OpenCodeEngine:
         session_id: str | None = None,
         since_ms: int | None = None,
         extra_secrets: Iterable[str] | None = None,
+        provider: str = "",
     ) -> tuple[str, str]:
         """Diagnóstico enriquecido: detecta fallos de saldo, cuota o red de proveedores LLM."""
         latest_lines = recent_diagnostic_lines[-25:]
@@ -260,7 +276,7 @@ class OpenCodeEngine:
             try:
                 parsed = json.loads(raw_line)
             except Exception:
-                classified = _classify_provider_error(raw_line, None)
+                classified = _classify_provider_error(raw_line, None, provider=provider)
                 if classified:
                     return classified
                 continue
@@ -277,7 +293,7 @@ class OpenCodeEngine:
                     or ""
                 )
                 status_code = err_data.get("statusCode") or err_obj.get("statusCode")
-                classified = _classify_provider_error(raw_msg, status_code)
+                classified = _classify_provider_error(raw_msg, status_code, provider=provider)
                 if classified:
                     return classified
                 if raw_msg and not generic_provider_msg:
@@ -336,7 +352,7 @@ class OpenCodeEngine:
                                     or ""
                                 )
                                 status_code = err_data.get("statusCode") or err_obj.get("statusCode")
-                                classified = _classify_provider_error(raw_msg, status_code)
+                                classified = _classify_provider_error(raw_msg, status_code, provider=provider)
                                 if classified:
                                     return classified
                                 if raw_msg and not generic_provider_msg:
@@ -349,6 +365,7 @@ class OpenCodeEngine:
         classified = _classify_provider_error(
             err_text,
             402 if _HTTP_402_RE.search(err_text) else (401 if _HTTP_401_RE.search(err_text) else None),
+            provider=provider,
         )
         if classified:
             return classified
@@ -458,6 +475,7 @@ class OpenCodeEngine:
                     session_id=task.session_id,
                     since_ms=run_started_ms,
                     extra_secrets=task.api_keys.values(),
+                    provider=task.provider,
                 )
                 emit(error_event(err_code, err_msg))
         finally:

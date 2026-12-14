@@ -218,7 +218,9 @@ class CodegenService:
 
         is_regeneration = False
         regeneration_spec_changes: list[SpecRegenerationChanges] = []
-        should_plan_spec = bool(spec_id and not payload.publish_only and provider and model)
+        should_plan_spec = bool(
+            spec_id and not payload.publish_only and provider and model and api_keys.get(provider)
+        )
         pending_planning: dict[str, Any] | None = None
         if spec_id and not payload.publish_only:
             from app.modules.codegen.lock import CodegenLock, LockedError
@@ -400,6 +402,15 @@ class CodegenService:
 
         if not task.publish_only and not task.provider:
             raise CodegenError("agent_code_not_configured", "Configura el agente de código en Ajustes → Coding Agents")
+
+        if not task.publish_only and not task.api_keys.get(task.provider):
+            from app.modules.agents.llm_errors import _detect_provider
+
+            _, provider_label, _ = _detect_provider(task.provider, "")
+            raise CodegenError(
+                "llm_key_missing",
+                f"Falta la API key de {provider_label} configurada para el agente de código. Agrégala en Ajustes → Proveedores o cambia el proveedor del agente.",
+            )
 
         if task.requires_github:
             if not task.api_keys.get("github"):
@@ -606,7 +617,9 @@ class CodegenService:
                 if codegen_event.payload.get("transient"):
                     transient_message = str(codegen_event.payload.get("message") or "").strip()
                     status_code = codegen_event.payload.get("status_code")
-                    classified = _classify_provider_error(transient_message, status_code)
+                    classified = _classify_provider_error(
+                        transient_message, status_code, provider=task.provider
+                    )
                     if classified is not None and classified[0] in (
                         "insufficient_balance",
                         "invalid_api_key",
@@ -658,14 +671,16 @@ class CodegenService:
                 if last_transient is not None:
                     last_transient_code = last_transient.payload.get("status_code")
                     last_transient_message = str(last_transient.payload.get("message") or "")
-                    if last_transient_code not in (401, 402) and _classify_provider_error(last_transient_message, last_transient_code) is None:
+                    if last_transient_code not in (401, 402) and _classify_provider_error(
+                        last_transient_message, last_transient_code, provider=task.provider
+                    ) is None:
                         last_transient = None
             self._emit_and_record_event(task, codegen_event)
 
         if terminal_error is None and last_transient is not None and not task.cancel_requested:
             status_code = last_transient.payload.get("status_code")
             raw_msg = str(last_transient.payload.get("message") or "")
-            classified = _classify_provider_error(raw_msg, status_code)
+            classified = _classify_provider_error(raw_msg, status_code, provider=task.provider)
             if classified is not None or not progress_after_transient:
                 err_code, err_msg = classified or ("agent_error", raw_msg or "Error durante la ejecución del agente")
                 if err_code == "model_not_found" and task.provider and task.model:

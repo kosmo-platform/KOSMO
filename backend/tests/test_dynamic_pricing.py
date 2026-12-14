@@ -841,8 +841,15 @@ def test_ensure_headless_tasks_uses_backup_model_when_primary_fails(monkeypatch)
         ),
     )
     monkeypatch.setattr(
+        "app.modules.codegen.technical_planning.models_for",
+        lambda p: ["claude-haiku-5-5", "claude-sonnet-4-5"] if p == "anthropic" else ["gpt-4.1"],
+    )
+    monkeypatch.setattr(
         "app.modules.agents.config_service.AgentConfigService.get_or_default",
-        lambda self, uid, pid: {"requirements.creator": {"provider": "openai", "model": "gpt-4.1"}},
+        lambda self, uid, pid: {
+            "requirements.creator": {"provider": "anthropic", "model": "claude-sonnet-4-5"},
+            "overview.creator": {"provider": "openai", "model": "gpt-4.1"},
+        },
     )
 
     valid_tasks = (
@@ -855,7 +862,7 @@ def test_ensure_headless_tasks_uses_backup_model_when_primary_fails(monkeypatch)
 
     def fake_plan(**kwargs):
         calls.append((kwargs["provider"], kwargs["model"]))
-        if kwargs["provider"] == "anthropic":
+        if kwargs["model"] == "claude-haiku-5-5":
             return ""
         return valid_tasks
 
@@ -885,7 +892,8 @@ def test_ensure_headless_tasks_uses_backup_model_when_primary_fails(monkeypatch)
     )
 
     assert calls[:3] == [("anthropic", "claude-haiku-5-5")] * 3
-    assert ("openai", "gpt-4.1") in calls
+    assert ("anthropic", "claude-sonnet-4-5") in calls
+    assert all(p == "anthropic" for p, _ in calls)
     assert docs["specs"]["spec-1"]["tasks_valid"] is True
     assert "### T1:" in docs["specs"]["spec-1"]["tasks"]
     assert any(d[1] == "tasks" for d in saved_docs)

@@ -1665,4 +1665,131 @@ def test_universal_prompt_rules_and_static_gates_prevent_cross_spec_regressions(
     assert "conftest.py" in quality_msgs
 
 
+def test_no_cross_provider_key_fallback_and_provider_named_errors(tmp_path: Path) -> None:
+    import pytest
+    from fastapi import HTTPException
+
+    from app.modules.agents.credential_resolver import resolve_slot_provider_model_and_key
+    from app.modules.codegen.engine import classify_provider_error
+    from app.modules.codegen.schemas import CodegenError, CodegenTask
+    from app.modules.codegen.service import CodegenService
+
+    # 1) Clasificación de error nombra explícitamente al proveedor activo
+    err_code, err_msg = classify_provider_error("Insufficient Balance", 402, provider="deepseek")
+    assert err_code == "insufficient_balance"
+    assert "DeepSeek" in err_msg
+
+    # 2) ensure_headless_tasks NUNCA salta a openai/anthropic si solo falló validación en deepseek
+    reqs_md = "### Requisito 1: Apuntes\n1. When usuario guarda apunte, sistema persiste registro.\n"
+    docs = {
+        "project": {},
+        "specs": {"spec-1": {"requirements": reqs_md, "overview": "OV", "design": "", "design_files": ""}},
+    }
+    called_providers: list[str] = []
+
+    def _fake_generate_tasks_plan(**kwargs):
+        called_providers.append(kwargs["provider"])
+        return "### TASK-01: Placeholder incompleto\n- Criterio de Aceptación: OK\n"
+
+    with (
+        patch.object(technical_planning, "generate_tasks_plan", side_effect=_fake_generate_tasks_plan),
+        patch("app.modules.agents.tools._save_document"),
+        patch(
+            "app.modules.agents.config_service.AgentConfigService.get_or_default",
+            return_value={
+                "requirements.creator": {"provider": "openai", "model": "gpt-4o"},
+                "overview.creator": {"provider": "anthropic", "model": "claude-sonnet-4-5"},
+            },
+        ),
+    ):
+        technical_planning.ensure_headless_tasks(
+            project_id=str(uuid.uuid4()),
+            user_id=str(uuid.uuid4()),
+            spec_id="spec-1",
+            spec_name="Apuntes",
+            spec_description="Desc",
+            spec_dependencies=[],
+            documents=docs,
+            provider="deepseek",
+            model="deepseek-flash",
+            api_keys={"deepseek": "sk-ds", "openai": "sk-oai", "anthropic": "sk-ant"},
+            specs=[],
+            implemented_spec_ids=set(),
+            workspace=tmp_path,
+        )
+    assert called_providers == ["deepseek", "deepseek", "deepseek"]
+
+    # 3) Si deepseek se queda sin saldo en planificación, aborta nombrando a DeepSeek
+    class _ExhaustedDeepSeek:
+        def invoke(self, *_a, **_kw):
+            raise RuntimeError("Error code: 402 - Insufficient Balance")
+
+    with (
+        patch("app.modules.agents.common.model_factory.get_chat_model", return_value=_ExhaustedDeepSeek()),
+        patch("app.modules.agents.tools._save_document"),
+        pytest.raises(CodegenError) as balance_exc,
+    ):
+        technical_planning.ensure_headless_tasks(
+            project_id=str(uuid.uuid4()),
+            user_id=str(uuid.uuid4()),
+            spec_id="spec-1",
+            spec_name="Apuntes",
+            spec_description="Desc",
+            spec_dependencies=[],
+            documents=docs,
+            provider="deepseek",
+            model="deepseek-flash",
+            api_keys={"deepseek": "sk-ds", "openai": "sk-oai"},
+            specs=[],
+            implemented_spec_ids=set(),
+            workspace=tmp_path,
+        )
+    assert balance_exc.value.code == "insufficient_balance"
+    assert "DeepSeek" in balance_exc.value.message
+
+    # 4) resolve_code_agent_provider_and_model y _validate_generation_prerequisites no saltan a otro proveedor
+    with patch(
+        "app.modules.agents.config_service.AgentConfigService.get_or_default",
+        return_value={"code": {"provider": "deepseek", "model": "deepseek-flash"}},
+    ):
+        prov, model = technical_planning.resolve_code_agent_provider_and_model(
+            "u1", "p1", {"openai": "sk-oai"}
+        )
+    assert prov == "deepseek"
+    task_missing_key = CodegenTask(
+        user_id="u1",
+        access_token="tok",
+        project_id="p1",
+        project_name="Proj",
+        spec_id="s1",
+        spec_name="Spec",
+        level="smoke",
+        retention="keep",
+        sync_github=False,
+        stack="fastapi-react",
+        provider=prov,
+        model=model,
+        api_keys={"openai": "sk-oai"},
+        repo_name="",
+        branch="main",
+        workspace_dir=tmp_path,
+        documents={},
+        specs=[],
+    )
+    with pytest.raises(CodegenError) as key_exc:
+        CodegenService()._validate_generation_prerequisites(task_missing_key)
+    assert key_exc.value.code == "llm_key_missing"
+    assert "DeepSeek" in key_exc.value.message
+
+    # 5) credential_resolver tampoco sustituye el proveedor configurado por otro si falta su API key
+    with pytest.raises(HTTPException) as cred_exc:
+        resolve_slot_provider_model_and_key(
+            {"openai": "sk-oai"},
+            {"provider": "deepseek", "model": "deepseek-chat"},
+        )
+    assert cred_exc.value.status_code == 400
+    assert "deepseek" in cred_exc.value.detail
+
+
+
 

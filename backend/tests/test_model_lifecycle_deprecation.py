@@ -179,6 +179,7 @@ def test_candidate_planning_models_skips_inactive_catalog_models(monkeypatch):
         lambda self, uid, pid: {
             "requirements.creator": {"provider": "openai", "model": "o3-mini"},
             "overview.creator": {"provider": "openai", "model": "gpt-4.1"},
+            "roadmap.creator": {"provider": "anthropic", "model": "claude-sonnet-4-5"},
         },
     )
     candidates = technical_planning.candidate_planning_models(
@@ -186,9 +187,11 @@ def test_candidate_planning_models_skips_inactive_catalog_models(monkeypatch):
         project_id="p1",
         primary_provider="openai",
         primary_model="gpt-4o",
-        api_keys={"openai": "sk-oai"},
+        api_keys={"openai": "sk-oai", "anthropic": "sk-ant", "deepseek": "sk-ds"},
     )
     models = [m for _, m, _ in candidates]
+    providers = {p for p, _, _ in candidates}
+    assert providers == {"openai"}
     assert "o3-mini" not in models
     assert models == ["gpt-4o", "gpt-4.1"]
 

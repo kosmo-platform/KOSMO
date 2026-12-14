@@ -1,7 +1,7 @@
 """Planificación técnica headless previa a la generación de código: Contrato Técnico (`technical_requirements`) y Plan de Tareas (`tasks`).
 
-Incluye resolución del slot `code` con fallback del catálogo, continuación automática ante
-cortes por `max_tokens`, síntesis chunked por lotes para specs grandes y respaldo multi-modelo.
+Incluye resolución del slot `code`, continuación automática ante cortes por `max_tokens`,
+síntesis chunked por lotes para specs grandes y reintentos con modelos del mismo proveedor.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ def resolve_code_agent_provider_and_model(
     provider = (slot.get("provider") or "").strip()
     model = (slot.get("model") or "").strip()
 
-    if not provider or not api_keys.get(provider):
+    if not provider:
         provider = next((provider_name for provider_name in LLM_PROVIDERS if api_keys.get(provider_name)), "")
         model = ""
 
@@ -183,11 +183,13 @@ def invoke_with_continuation(
     ).strip()
 
 
-def raise_if_fatal_provider_error(exc: Exception) -> None:
+def raise_if_fatal_provider_error(exc: Exception, *, provider: str = "") -> None:
     """Aborta de inmediato ante errores fatales del proveedor (p. ej. 401/402)."""
     from app.modules.codegen.engine import _extract_error_status_code, classify_provider_error
 
-    classified = classify_provider_error(str(exc), _extract_error_status_code(exc))
+    classified = classify_provider_error(
+        str(exc), _extract_error_status_code(exc), provider=provider
+    )
     if classified:
         err_code, err_msg = classified
         raise CodegenError(err_code, err_msg, 400) from exc
@@ -254,7 +256,7 @@ def generate_tasks_plan(
             return sanitized_content
         return None
     except Exception as exc:
-        raise_if_fatal_provider_error(exc)
+        raise_if_fatal_provider_error(exc, provider=provider)
         logger.warning("[CodegenService] No se pudo derivar tareas para spec %s: %s", spec_id, exc)
         return None
 
@@ -304,7 +306,7 @@ def invoke_technical_messages(
             max_continuations=max_continuations,
         )
     except Exception as exc:
-        raise_if_fatal_provider_error(exc)
+        raise_if_fatal_provider_error(exc, provider=provider)
         logger.warning("[CodegenService] No se pudo generar contrato técnico para spec %s: %s", spec_id, exc)
         return None
 
@@ -510,15 +512,18 @@ def candidate_planning_models(
     primary_model: str,
     api_keys: dict[str, str],
 ) -> list[tuple[str, str, str]]:
-    """Ordena modelos LangChain para síntesis oculta: primario, slots del usuario y otros proveedores."""
+    """Ordena modelos LangChain dentro del proveedor configurado (sin usar API keys de otros proveedores)."""
     candidates: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str]] = set()
+    normalized_primary_provider = (primary_provider or "").strip().lower()
 
     def _add_candidate(provider_candidate: str, model_candidate: str) -> None:
         provider_name = (provider_candidate or "").strip().lower()
         model_name = (model_candidate or "").strip()
+        if not provider_name or provider_name != normalized_primary_provider:
+            return
         key = api_keys.get(provider_name, "")
-        if not provider_name or not model_name or not key or (provider_name, model_name) in seen:
+        if not model_name or not key or (provider_name, model_name) in seen:
             return
         active_catalog = models_for(provider_name)
         if active_catalog and model_name not in active_catalog:
@@ -526,7 +531,7 @@ def candidate_planning_models(
         seen.add((provider_name, model_name))
         candidates.append((provider_name, model_name, key))
 
-    _add_candidate(primary_provider, primary_model)
+    _add_candidate(normalized_primary_provider, primary_model)
 
     with contextlib.suppress(Exception):
         configs = AgentConfigService().get_or_default(user_id, project_id)
@@ -539,15 +544,6 @@ def candidate_planning_models(
             slot_cfg = configs.get(slot_key) if isinstance(configs, dict) else None
             if isinstance(slot_cfg, dict):
                 _add_candidate(str(slot_cfg.get("provider") or ""), str(slot_cfg.get("model") or ""))
-
-    with contextlib.suppress(Exception):
-        normalized_primary_provider = (primary_provider or "").strip().lower()
-        for configured_provider in api_keys:
-            if (configured_provider or "").strip().lower() == normalized_primary_provider:
-                continue
-            fallback_model = default_model_for(configured_provider)
-            if fallback_model:
-                _add_candidate(configured_provider, fallback_model)
 
     return candidates
 
