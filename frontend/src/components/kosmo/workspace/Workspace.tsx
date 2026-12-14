@@ -453,6 +453,7 @@ export function Workspace({
         updateAgentChatMessageStatus(token, msgId, "applied").catch(() => {});
       }
     }
+    window.dispatchEvent(new CustomEvent("kosmo:refresh-generated", { detail: { projectId } }));
 
     // 4. Force editor remount to show updated content immediately
     setEditorKey((k) => k + 1);
@@ -973,26 +974,44 @@ export function Workspace({
     );
 
     if (target.doc === "code") {
-      // Guard de orden + busy (espejo del backend; la autoridad es el servidor).
+      // Guard SSOT de elegibilidad y concurrencia (la autoridad real es el servidor).
+      const specElig = target.specId ? lock.getSpecEligibility(target.specId) : null;
       const ordered = specs as ProjectSpecRef[];
       const firstPending = ordered.find((s) => !lock.implementedSpecIds.has(s.id));
       if (lock.projectLocked) {
         toast.error(t("codegen.generationAlreadyRunning"));
         return;
       }
-      if (target.specId && lock.implementedSpecIds.has(target.specId)) {
-        toast.info(t("codegen.specAlreadyGenerated"));
-        return;
-      }
-      if (settings.strict_spec_order) {
-        if (target.specId) {
-          if (firstPending && firstPending.id !== target.specId) {
-            toast.error(t("codegen.generatePendingSpecFirst", { name: firstPending.name }));
+      if (mode === "regenerate") {
+        if (!target.specId) {
+          return;
+        }
+        if (specElig && !specElig.can_regenerate) {
+          toast.info(specElig.blocked_message || t("codegen.noChangesToRegenerate"));
+          return;
+        }
+      } else {
+        if (specElig) {
+          if (!specElig.can_generate) {
+            toast.error(specElig.blocked_message || t("apiErrors.spec_out_of_order"));
             return;
           }
-        } else if (lock.implementedSpecIds.size > 0) {
-          toast.error(t("codegen.generateNextSpecInstead"));
-          return;
+        } else {
+          if (target.specId && lock.implementedSpecIds.has(target.specId)) {
+            toast.info(t("codegen.specAlreadyGenerated"));
+            return;
+          }
+          if (settings.strict_spec_order) {
+            if (target.specId) {
+              if (firstPending && firstPending.id !== target.specId) {
+                toast.error(t("codegen.generatePendingSpecFirst", { name: firstPending.name }));
+                return;
+              }
+            } else if (lock.implementedSpecIds.size > 0) {
+              toast.error(t("codegen.generateNextSpecInstead"));
+              return;
+            }
+          }
         }
       }
 
@@ -1018,6 +1037,7 @@ export function Workspace({
         userId: session?.user?.id ?? null,
         specId: target.specId ?? null,
         specName: target.specName ?? null,
+        mode: mode === "regenerate" ? "regenerate" : "generate",
         token,
         onDone: () => setGenerated((prev) => ({ ...prev, [docKey(target.specId, "code")]: true })),
       });
@@ -1582,6 +1602,10 @@ export function Workspace({
                   specId={slot.specId}
                   specName={slot.specName}
                   displaySpecName={visibleSpecName}
+                  specEligibility={lock.getSpecEligibility(slot.specId)}
+                  onRegenerateCode={() => startGenerate(slot, "regenerate")}
+                  onRetryGenerate={() => startGenerate(slot, "generate")}
+                  onNavigateToSpec={(targetSpecId) => navigateTo(targetSpecId, "code")}
                   onGenerated={() =>
                     setGenerated((prev) => ({ ...prev, [docKey(slot.specId, "code")]: true }))
                   }
@@ -1720,24 +1744,46 @@ export function Workspace({
                 )
               ) : /* Spec phases */
               !isGenerated ? (
-                <div className="flex items-center gap-2">
-                  {phaseOrderLocked && (
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-md">
-                      <Lock className="h-3.5 w-3.5 text-amber-600" />
-                      {t("workspace.finishPreviousSpecShort")}
-                    </span>
-                  )}
-                  <button
-                    onClick={() => startGenerate(slot, "generate")}
-                    disabled={phaseOrderLocked}
-                    title={
-                      phaseOrderLocked ? t("workspace.finishPreviousSpecOrderHint") : undefined
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel(slot.doc)}
-                  </button>
-                </div>
+                (() => {
+                  const slotElig =
+                    slot.doc === "code" ? lock.getSpecEligibility(slot.specId) : null;
+                  const frontierBlocked =
+                    slot.doc === "code" &&
+                    slotElig?.blocked_reason === "pending_frontier_regeneration";
+                  const generateBlocked = phaseOrderLocked || frontierBlocked;
+                  return (
+                    <div className="flex items-center gap-2">
+                      {phaseOrderLocked && (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-md">
+                          <Lock className="h-3.5 w-3.5 text-amber-600" />
+                          {t("workspace.finishPreviousSpecShort")}
+                        </span>
+                      )}
+                      {!phaseOrderLocked && frontierBlocked && (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-md">
+                          <Lock className="h-3.5 w-3.5 text-amber-600" />
+                          {t("codegen.regenerateFrontierFirstShort", {
+                            name: slotElig?.frontier_spec_name || "",
+                          })}
+                        </span>
+                      )}
+                      <button
+                        onClick={() => startGenerate(slot, "generate")}
+                        disabled={generateBlocked}
+                        title={
+                          phaseOrderLocked
+                            ? t("workspace.finishPreviousSpecOrderHint")
+                            : frontierBlocked
+                              ? (slotElig?.blocked_message ?? undefined)
+                              : undefined
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel(slot.doc)}
+                      </button>
+                    </div>
+                  );
+                })()
               ) : (
                 <>
                   <span className="text-xs text-slate-400 italic mr-2">

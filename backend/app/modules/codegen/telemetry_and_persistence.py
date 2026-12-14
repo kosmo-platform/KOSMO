@@ -19,6 +19,8 @@ from app.core.crypto import redact_secrets
 from app.core.workspace import project_workspace
 from app.db.session import get_sync_session
 from app.modules.codegen import static_gates
+from app.modules.codegen.models import CodegenSpecSnapshot
+from app.modules.codegen.regeneration_changes import spec_document_hash
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenError, CodegenTask
 from app.modules.codegen.strategies._container_runtime import RuntimeEnvironment
 from app.modules.codegen.technical_requirements import (
@@ -179,6 +181,101 @@ def persist_traceability(
         )
 
 
+def _upsert_spec_snapshot_in_session(
+    session: Any,
+    *,
+    project_uuid: uuid.UUID,
+    spec_uuid: uuid.UUID,
+    overview_text: str,
+    requirements_text: str,
+    technical_requirements_json: str,
+    tasks_markdown: str,
+    commit_sha: str | None,
+) -> None:
+    """Guarda o actualiza el snapshot compilado de una spec tras una generación exitosa."""
+    existing = session.execute(
+        select(CodegenSpecSnapshot).where(
+            CodegenSpecSnapshot.project_id == project_uuid,
+            CodegenSpecSnapshot.spec_id == spec_uuid,
+        )
+    ).scalar_one_or_none()
+    overview_hash = spec_document_hash(overview_text)
+    requirements_hash = spec_document_hash(requirements_text)
+    now = datetime.now(UTC)
+    if existing is None:
+        session.add(
+            CodegenSpecSnapshot(
+                project_id=project_uuid,
+                spec_id=spec_uuid,
+                overview_hash=overview_hash,
+                overview_text=overview_text,
+                requirements_hash=requirements_hash,
+                requirements_text=requirements_text,
+                technical_requirements_json=technical_requirements_json,
+                tasks_markdown=tasks_markdown,
+                commit_sha=commit_sha,
+                compiled_at=now,
+                updated_at=now,
+            )
+        )
+    else:
+        existing.overview_hash = overview_hash
+        existing.overview_text = overview_text
+        existing.requirements_hash = requirements_hash
+        existing.requirements_text = requirements_text
+        existing.technical_requirements_json = technical_requirements_json
+        existing.tasks_markdown = tasks_markdown
+        existing.commit_sha = commit_sha
+        existing.compiled_at = now
+        existing.updated_at = now
+
+
+def persist_compiled_spec_snapshots(
+    task: CodegenTask,
+    commit_info: dict[str, Any],
+) -> None:
+    """Persiste los snapshots de todas las specs cubiertas tras una compilación exitosa."""
+    if not task.spec_id:
+        return
+    try:
+        project_uuid = uuid.UUID(str(task.project_id))
+    except (ValueError, TypeError, AttributeError):
+        return
+    target_spec_ids: list[str] = []
+    seen: set[str] = set()
+    for candidate_id in [*(getattr(task, "regeneration_changed_spec_ids", None) or []), task.spec_id]:
+        if candidate_id and candidate_id not in seen:
+            seen.add(candidate_id)
+            target_spec_ids.append(candidate_id)
+
+    commit_sha = commit_info.get("commit_sha")
+    with get_sync_session() as session:
+        for sid in target_spec_ids:
+            try:
+                spec_uuid = uuid.UUID(str(sid))
+            except (ValueError, TypeError, AttributeError):
+                continue
+            spec_docs = (task.documents.get("specs") or {}).get(sid, {}) if isinstance(task.documents, dict) else {}
+            overview_text = str(spec_docs.get("overview") or "")
+            requirements_text = str(spec_docs.get("requirements") or "")
+            tech_req_raw = spec_docs.get(TECHNICAL_REQUIREMENTS_DOC_KEY)
+            if isinstance(tech_req_raw, (dict, list)):
+                tech_req_json = json.dumps(tech_req_raw, ensure_ascii=False, indent=2)
+            else:
+                tech_req_json = str(tech_req_raw or "")
+            tasks_markdown = str(spec_docs.get("tasks") or "")
+            _upsert_spec_snapshot_in_session(
+                session,
+                project_uuid=project_uuid,
+                spec_uuid=spec_uuid,
+                overview_text=overview_text,
+                requirements_text=requirements_text,
+                technical_requirements_json=tech_req_json,
+                tasks_markdown=tasks_markdown,
+                commit_sha=commit_sha,
+            )
+
+
 def save_code_generation_document(
     task: CodegenTask,
     artifacts: CodegenArtifacts,
@@ -189,7 +286,12 @@ def save_code_generation_document(
     duration_minutes: float | None = None,
     warnings: list[str] | None = None,
 ) -> None:
-    """Guarda o actualiza `doc_key='code'` para el proyecto/spec en base de datos."""
+    """Guarda o actualiza `doc_key='code'` para el proyecto/spec en base de datos.
+
+    En regeneración fallida o en curso (`generated=False`), preserva intacto el registro previo
+    `generated=True` (commit_sha, repo_url, status anterior) y registra el fallo en
+    `regeneration_status` / `regeneration_error`.
+    """
     payload: dict[str, Any] = {
         "status": status,
         "spec_id": task.spec_id,
@@ -221,9 +323,22 @@ def save_code_generation_document(
 
             code_document = session.execute(existing_code_doc_query).scalar_one_or_none()
             if code_document:
-                code_document.content = serialized_code_payload
-                code_document.generated = generated
-                code_document.updated_at = datetime.now(UTC)
+                if getattr(task, "is_regeneration", False) and not generated and code_document.generated:
+                    preserved_payload: dict[str, Any] = {}
+                    with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
+                        loaded = json.loads(code_document.content or "{}")
+                        if isinstance(loaded, dict):
+                            preserved_payload = loaded
+                    preserved_payload["regeneration_status"] = status
+                    preserved_payload["regeneration_error"] = error
+                    preserved_payload["regeneration_run_id"] = task.run_id
+                    preserved_payload["regeneration_updated_at"] = datetime.now(UTC).isoformat()
+                    code_document.content = json.dumps(preserved_payload, ensure_ascii=False)
+                    code_document.updated_at = datetime.now(UTC)
+                else:
+                    code_document.content = serialized_code_payload
+                    code_document.generated = generated
+                    code_document.updated_at = datetime.now(UTC)
             else:
                 code_document = Document(
                     project_id=project_uuid,
@@ -233,6 +348,8 @@ def save_code_generation_document(
                     generated=generated,
                 )
                 session.add(code_document)
+        if generated and status in ("completed", "push_failed"):
+            persist_compiled_spec_snapshots(task, commit_info)
         logger.info("Artefacto doc_key=code persistido exitosamente via ORM para run %s", task.run_id)
     except Exception as exc:
         logger.error("Error al persistir doc_key=code via ORM para run %s: %s", task.run_id, exc)
@@ -324,24 +441,33 @@ def cleanup_orphaned_generation_processes() -> None:
             except Exception:
                 logger.warning("Limpieza inicio: no se pudo terminar smoke pid=%s", running_process.info.get("pid"), exc_info=True)
 
-    # Reconciliar filas doc_key="code" atascadas en status="running" tras un reinicio.
+    # Reconciliar filas doc_key="code" atascadas en status="running" o regeneration_status="running" tras un reinicio.
     try:
         with get_sync_session() as session:
-            running_docs = session.execute(
-                select(Document).where(Document.doc_key == "code", Document.generated.is_(False))
+            code_docs = session.execute(
+                select(Document).where(Document.doc_key == "code")
             ).scalars().all()
-            for running_document in running_docs:
-                if not running_document.content:
+            for code_document in code_docs:
+                if not code_document.content:
                     continue
                 try:
-                    code_doc_payload = json.loads(running_document.content)
+                    code_doc_payload = json.loads(code_document.content)
                 except (TypeError, ValueError):
                     continue
-                if isinstance(code_doc_payload, dict) and code_doc_payload.get("status") == "running":
+                if not isinstance(code_doc_payload, dict):
+                    continue
+                changed = False
+                if not code_document.generated and code_doc_payload.get("status") == "running":
                     code_doc_payload["status"] = "error"
                     code_doc_payload["error"] = "Generación interrumpida por reinicio del servidor."
-                    running_document.content = json.dumps(code_doc_payload, ensure_ascii=False)
-                    running_document.updated_at = datetime.now(UTC)
+                    changed = True
+                if code_document.generated and code_doc_payload.get("regeneration_status") == "running":
+                    code_doc_payload["regeneration_status"] = "error"
+                    code_doc_payload["regeneration_error"] = "Regeneración interrumpida por reinicio del servidor."
+                    changed = True
+                if changed:
+                    code_document.content = json.dumps(code_doc_payload, ensure_ascii=False)
+                    code_document.updated_at = datetime.now(UTC)
     except Exception:
         logger.debug("Limpieza inicio: no se pudieron reconciliar filas 'running' en BD", exc_info=True)
 
@@ -388,7 +514,6 @@ def reset_project_code(
     user_id: str,
     project_id: str,
     spec_id: str | None = None,
-    from_phase: str | None = None,
     *,
     get_active_generation: Callable[[str], CodegenTask | None] | None = None,
     _ignore_active_run_id: str | None = None,
@@ -406,10 +531,6 @@ def reset_project_code(
     if active and active.run_id != _ignore_active_run_id:
         raise CodegenError("project_busy", "Hay una generación de código en curso en este proyecto", 409)
     docs_to_delete = [TECHNICAL_REQUIREMENTS_DOC_KEY, "code"]
-    if from_phase == "design":
-        docs_to_delete = [TECHNICAL_REQUIREMENTS_DOC_KEY, "code", "tasks", "design", "design_files"]
-    elif from_phase == "tasks":
-        docs_to_delete = [TECHNICAL_REQUIREMENTS_DOC_KEY, "code", "tasks"]
 
     with get_sync_session() as session:
         project = session.get(Project, project_uuid)
@@ -423,6 +544,14 @@ def reset_project_code(
         if spec_uuid:
             delete_docs_stmt = delete_docs_stmt.where(Document.spec_id == spec_uuid)
         session.execute(delete_docs_stmt)
+        delete_snapshots_stmt = delete(CodegenSpecSnapshot).where(
+            CodegenSpecSnapshot.project_id == project_uuid,
+        )
+        if spec_uuid:
+            delete_snapshots_stmt = delete_snapshots_stmt.where(
+                CodegenSpecSnapshot.spec_id == spec_uuid
+            )
+        session.execute(delete_snapshots_stmt)
         session.commit()
         remaining_code = session.scalars(
             select(Document.id).where(
@@ -438,10 +567,9 @@ def reset_project_code(
             shutil.rmtree(workspace_dir, ignore_errors=True)
 
     logger.info(
-        "Reset de codegen completado para user=%s project=%s spec=%s from_phase=%s",
+        "Reset de codegen completado para user=%s project=%s spec=%s",
         user_id,
         project_id,
         spec_id,
-        from_phase,
     )
     return {"status": "ok", "message": f"Estado de generación ({', '.join(docs_to_delete)}) y workspace reiniciados exitosamente"}

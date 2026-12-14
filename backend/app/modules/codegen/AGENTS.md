@@ -379,13 +379,15 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
   Si el run no existe → **404 HTTP** (JSON), no frame SSE: el frontend así distingue
   "run expirado" y cae al documento durable.
 - `GET /codegen/runs/{run_id}` / `GET /codegen/runs?project_id=` — estado (gracia 10 min post-fin).
-- `POST /codegen/projects/{id}/cancel` — cancelación por `run_id` (ownership check).
-- `POST /codegen/projects/{id}/reset` — reinicio del estado de generación (`reset_project_code`, con `spec_id` y `from_phase` opcionales).
+- `POST /codegen/projects/{id}/cancel` — cancelación por `run_id` (ownership check; nunca borra `doc_key="code"` si ya estaba `generated=True`).
+- `GET /codegen/projects/{id}/eligibility` — fuente única de verdad (SSOT) de elegibilidad por spec: `active_frontier_spec_id` (última spec con `code` generado), `pending_changed_specs`, bloqueos (`spec_superseded_by_frontier`, `no_spec_changes`, `pending_frontier_regeneration`, `spec_out_of_order`).
 
 ## Estructura de archivos
 
-- `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` (frame `run` + feed vía `subscribe_generation_events`), `GET /runs/{id}/stream` (re-attach con 404 HTTP), `GET /runs/{id}`, `GET /runs`, `POST .../cancel`, `POST .../reset`, `GET /settings` (política pública; sin lógica de negocio).
-- `schemas.py` — `CodegenRequest` (campos opcionales → se resuelven contra settings), `CodegenTask` (con `implemented_spec_ids`), `CodegenError`, `RuntimeHandle`, `CodegenArtifacts`.
+- `models.py` — `CodegenSpecSnapshot` (`codegen_spec_snapshots`): baseline inmutable por spec de la última compilación exitosa (`overview_hash/text`, `requirements_hash/text`, `technical_requirements_json`, `tasks_markdown`, `commit_sha`) para análisis de cambios y SSOT sin sobrescritura en regeneraciones fallidas.
+- `regeneration_changes.py` — normalización estable de Markdown (`normalize_spec_document_text`, `spec_document_hash`), análisis estructural por secciones (`analyze_spec_changes_for_regeneration`) y formateo del contexto de cambios para planning y OpenCode.
+- `router.py` — SSE `POST /codegen/projects/{id}/generate/stream` (con `mode: auto|generate|regenerate`), `GET /projects/{id}/eligibility`, `GET /runs/{id}/stream` (re-attach con 404 HTTP), `GET /runs/{id}`, `GET /runs`, `POST .../cancel`, `GET /settings` (política pública; sin lógica de negocio).
+- `schemas.py` — `CodegenRequest` (con `mode`), `ProjectCodegenEligibilityResponse`, `CodegenTask` (con `implemented_spec_ids`, `is_regeneration`, `regeneration_spec_changes`), `CodegenError`, `RuntimeHandle`, `CodegenArtifacts`.
 - `service.py` — `CodegenService` (Façade + registro RAM/SSE): `_validate_generation_prerequisites`, `start_generation()`/`_run_generation_pipeline()` (coordinación macro en 5 sub-fases: `_run_pending_planning_if_needed`, `_prepare_workspace_and_sandbox`, `_run_remediation_loop`, `_push_verified_workspace`, `_cleanup_after_pipeline`), broadcast/replay (`_emit_and_record_event`/`subscribe_generation_events`), y delegación Façade a colaboradores cohesivos (`workspace_git`, `requirements_audit`, `telemetry_and_persistence`, `technical_planning`, `verification_orchestrator`).
 - `workspace_git.py` — Huellas selectivas (`workspace_backend_fingerprint`, `workspace_non_e2e_fingerprint`), baseline/eliminación de migraciones borrador (`remove_draft_migrations`), saneamiento y entorno Git sanitizado vía `app/core/git_security.py`, checkpoints/restore Git en `refs/kosmo/wip-*` (`kosmo@kosmo.local`), limpieza de efímeros y plantilla de commit.
 - `requirements_audit.py` — Auditoría multi-lote de cobertura de requisitos EARS (`audit_requirements_coverage`) dimensionada por `context_window`, con índice global de símbolos y halving automático.
@@ -411,10 +413,7 @@ Formato NDJSON capturado en runner (`OPENCODE_VERSION=1.18.34`, `run --format js
   - `free`: permite edición concurrente sin restricciones; no recomendado.
   Además: **orden spec-por-spec** (`CODEGEN_STRICT_SPEC_ORDER=true`, default) —
   `assert_phase_order` bloquea las fases de una spec hasta que TODAS las specs anteriores
-  (por `position`) están terminadas (`doc_key=code` generado); `assert_codegen_allowed`
-  bloquea generar código fuera de orden (`spec_out_of_order`: solo la primera spec no
-  implementada; scaffold solo si no hay implementadas). Con la bandera en `false`, todo el
-  orden se relaja. Exclusión mutua siempre: `project_busy` (rechazo
+  `assert_codegen_allowed(spec_id, active_other_run, mode="auto")` unifica generación inicial y regeneración incremental bajo SSOT: solo la **última spec con `code` generado (`active_frontier`)** puede regenerar si hay cambios en `overview`/`requirements` (propios o acumulados en specs previas), y bloquea avanzar a `next_pending` (`pending_frontier_regeneration`) mientras la frontera tenga cambios sin aplicar. Con `CODEGEN_STRICT_SPEC_ORDER=false`, el orden entre pendientes se relaja. Exclusión mutua siempre: `project_busy` (rechazo
   inmediato, no cola silenciosa). NO importa CodegenService (el estado del run activo lo
   pasa el caller vía `CodegenService.get_active_generation(project_id)`).
 - `verification.py` — `create_db_sandbox()` (`SqliteSandbox` por defecto con `CODEGEN_DB_ENGINE=sqlite`, o `PostgresSandbox` dual `kosmo_verify` + `kosmo_dev`, `reset_verify_database`, `attach_container` si `postgres`) y `SandboxVerifier` persistente (`exec_run` por etapas en contenedor aislado sin secretos LLM).

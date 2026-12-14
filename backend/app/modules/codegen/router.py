@@ -24,12 +24,13 @@ from app.core.limiter import rate_limit
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.codegen.db_profiles import build_default_steering_markdown, get_db_target
 from app.modules.codegen.events import CODEGEN_EXECUTION_PHASES, error_event, event, to_sse
+from app.modules.codegen.lock import CodegenLock
 from app.modules.codegen.schemas import (
     CodegenCancelRequest,
     CodegenExecutionPhaseDescriptor,
     CodegenRequest,
-    CodegenResetRequest,
     CodegenSettingsResponse,
+    ProjectCodegenEligibilityResponse,
     TechnologyStackDescriptor,
 )
 from app.modules.codegen.service import CodegenError, CodegenService
@@ -76,6 +77,17 @@ def codegen_settings() -> CodegenSettingsResponse:
         ],
         default_steering_markdown=build_default_steering_markdown(),
     )
+
+
+@router.get("/projects/{project_id}/eligibility", response_model=ProjectCodegenEligibilityResponse)
+def get_project_codegen_eligibility(
+    project_id: str,
+    _current_user: CurrentUser = Depends(get_current_user),
+    project=Depends(get_authorized_project),
+) -> ProjectCodegenEligibilityResponse:
+    """SSOT de elegibilidad por spec (autoridad frontera, cambios pendientes y bloqueos)."""
+    active_run = CodegenService.get_active_generation(str(project.id))
+    return CodegenLock(str(project.id)).evaluate_eligibility(active_run=active_run)
 
 
 @router.post("/projects/{project_id}/generate/stream")
@@ -184,21 +196,9 @@ def cancel_codegen(
             current_user.id, project.id, payload.run_id
         ) or payload.spec_id
         if target_spec_id:
-            CodegenService().reset_project_code(
-                current_user.id, project.id, spec_id=target_spec_id
-            )
+            lock = CodegenLock(str(project.id))
+            if target_spec_id not in lock.implemented():
+                CodegenService().reset_project_code(
+                    current_user.id, project.id, spec_id=target_spec_id
+                )
     return {"status": "cancelled"}
-
-
-@router.post("/projects/{project_id}/reset")
-def reset_codegen(
-    project_id: str,
-    payload: CodegenResetRequest = Body(default_factory=CodegenResetRequest),
-    current_user: CurrentUser = Depends(get_current_user),
-    _project=Depends(get_authorized_project),
-) -> dict:
-    """Reinicia el estado de generación (documento 'code' en BD y workspace local).
-    Permite volver a generar código sin tener que recrear el proyecto desde cero."""
-    return CodegenService().reset_project_code(
-        current_user.id, project_id, spec_id=payload.spec_id, from_phase=payload.from_phase
-    )

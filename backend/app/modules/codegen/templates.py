@@ -32,6 +32,7 @@ from app.modules.codegen.alembic_templates import (
 from app.modules.codegen.contracts import ArchitectureContract
 from app.modules.codegen.db_profiles import get_db_target, ui_language_policy
 from app.modules.codegen.project_context import build_project_context
+from app.modules.codegen.regeneration_changes import format_regeneration_changes_for_prompt
 from app.modules.codegen.schemas import CodegenTask
 from app.modules.codegen.technical_requirements import (
     render_markdown as render_technical_requirements,
@@ -461,16 +462,52 @@ def build_prompt(task: CodegenTask) -> str:
         for dep_id, dep_name in dep_pairs
     )
 
+    is_regeneration = bool(getattr(task, "is_regeneration", False))
+    regeneration_spec_changes = list(getattr(task, "regeneration_spec_changes", None) or [])
+    changed_spec_ids = {getattr(change_entry, "spec_id", "") for change_entry in regeneration_spec_changes if getattr(change_entry, "spec_id", "")}
+    extra_module_slugs = tuple(
+        change_entry.module_slug
+        for change_entry in regeneration_spec_changes
+        if getattr(change_entry, "spec_id", None) != task.spec_id and getattr(change_entry, "module_slug", "")
+    )
+
     implemented_names = [
         spec_entry.get("name") for spec_entry in task.specs
-        if spec_entry.get("id") in task.implemented_spec_ids and spec_entry.get("id") != task.spec_id
+        if spec_entry.get("id") in task.implemented_spec_ids
+        and spec_entry.get("id") != task.spec_id
+        and spec_entry.get("id") not in changed_spec_ids
     ]
     implemented_line = (
         f"Already implemented modules in src/ (do NOT rewrite their internal logic): {', '.join(implemented_names)}."
         if implemented_names else ""
     )
 
-    contract = ArchitectureContract.for_spec(task.spec_name, task.spec_id)
+    contract = ArchitectureContract.for_spec(
+        task.spec_name,
+        task.spec_id,
+        extra_module_slugs=extra_module_slugs,
+    )
+    changes_section = ""
+    if is_regeneration and regeneration_spec_changes:
+        frozen_pairs = [
+            (
+                str(spec_entry.get("name") or spec_entry.get("id") or ""),
+                ArchitectureContract.for_spec(
+                    spec_entry.get("name"),
+                    spec_entry.get("id"),
+                ).module_slug,
+            )
+            for spec_entry in task.specs
+            if spec_entry.get("id") in task.implemented_spec_ids
+            and spec_entry.get("id") not in changed_spec_ids
+        ]
+        changes_section = (
+            format_regeneration_changes_for_prompt(
+                regeneration_spec_changes,
+                frozen_specs=frozen_pairs,
+            )
+            + "\n\n"
+        )
     module_name, new_files = _extract_module_hints(task, contract)
     files_hint = "\n".join(f"   - {file_path}" for file_path in new_files[:15]) if new_files else ""
     files_section = (
@@ -551,69 +588,93 @@ def build_prompt(task: CodegenTask) -> str:
         )
     )
 
+    opening_goal = (
+        f"INCREMENTAL REGENERATION MODE: Apply ONLY the specification changes for '{task.spec_name}' "
+        "(and any prior modules explicitly listed in SPECIFICATION CHANGES) on the existing codebase.\n\n"
+        if is_regeneration
+        else f"Implement the functional module '{task.spec_name}' of the project.\n\n"
+    )
+    reuse_rule_text = (
+        "3. INCREMENTAL REGENERATION & MIGRATION RULE:\n"
+        "The codebase in `src/` already exists and passes prior specs. Use `edit` tools on existing files instead of rewriting from scratch. "
+        "NEVER rewrite or delete UNCHANGED requirements/modules. "
+        "If ORM models or columns change, ALWAYS create a NEW forward Alembic migration on top of the current head; NEVER modify or delete already-applied migration files.\n\n"
+        if is_regeneration
+        else (
+            "3. REUSE RULE:\n"
+            f"Reuse existing base infrastructure (`database.py`, CORS config, `package.json` scripts), "
+            f"and implement '{task.spec_name}' completely if its files do not exist or are empty.\n\n"
+        )
+    )
+    cross_module_rule_text = (
+        "8. Frozen modules (not listed in SPECIFICATION CHANGES) are strictly read-only. "
+        "For modules explicitly listed in SPECIFICATION CHANGES, edit ONLY the affected files/behaviors and shared integration files (`main.py`, `App.tsx`, `tests/conftest.py`).\n"
+        if is_regeneration
+        else "8. Do not rewrite internal logic of already-implemented modules; only update shared files when needed to integrate this module (`App.tsx`, shared navbar/Dashboard links, `tests/conftest.py`).\n"
+    )
+
     return (
-        f"Implement the functional module '{task.spec_name}' of the project.\n\n"
-        f"{lang_policy}\n\n"
-        "STRICT RULES:\n"
-        f"{technical_section}"
-        f"{project_context}\n"
-        f"{tasks_rule}"
-        "1. NO TEXT-ONLY OR PREMATURE EXIT:\n"
-        "You are STRICTLY FORBIDDEN from ending your turn with only explanations, summaries, file reads, "
-        "or plans without invoking file-creation/editing tools (`write` / `edit`). "
-        "NEVER pause between Phase 1, Phase 2, Phase 3, or Phase 4 to emit progress updates like 'Phase 1 complete, proceeding step-by-step'—this CLI terminates as soon as you output final text without tool calls. "
-        "Your job is to PHYSICALLY IMPLEMENT all working code and tests on disk continuously in this run (models, schemas, services, routes, views, and tests).\n\n"
-        "2. PRE-CONFIGURED BASE INFRASTRUCTURE:\n"
-        "Do NOT waste turns inspecting boilerplate: "
-        "`src/backend/backend/database.py` exports `Base`, `SessionLocal`, `get_db`; "
-        "`src/backend/backend/main.py` creates `app = FastAPI(...)`, CORS, and `GET /health`; "
-        "`src/frontend/src/api/client.ts` exports `apiRequest` (`credentials: 'include'`, `VITE_API_URL || '/api'`); "
-        "`src/frontend/vite.config.ts` configures `@ -> ./src` and `/api -> localhost:8000`; "
-        "`src/frontend/vitest.config.ts` configures `jsdom`, `globals: true`, `setupFiles: ['./src/test/setup.ts']`; "
-        "`src/frontend/src/App.tsx` mounts the root React router. "
-        "When upstream modules exist (incremental spec), read only their `models.py`/`routes.py` and `App.tsx` to integrate.\n\n"
-        "3. REUSE RULE:\n"
-        f"Reuse existing base infrastructure (`database.py`, CORS config, `package.json` scripts), "
-        f"and implement '{task.spec_name}' completely if its files do not exist or are empty.\n\n"
-        "4. RELATIVE PATHS ONLY: Always use relative paths starting with `src/` (`src/backend/...`, `src/frontend/...`). NEVER use absolute paths or `/workspaces/`.\n\n"
-        f"{contract.render_for_prompt()}\n"
-        f"5. CANONICAL ARCHITECTURE & DOMAIN FLEXIBILITY:\n"
-        f"   - Backend package at `src/backend/backend/{module_name}/`: `__init__.py`, `models.py` (`backend.database.Base`), `schemas.py`, `services.py`, `routes.py` (`APIRouter`).\n"
-        f"   - Helper modules, report exporters, or external service clients belong inside `{contract.backend_dir}/` or `{contract.frontend_dir}/`. NEVER create compatibility routes outside the contract.\n"
-        f"   - Register router in `src/backend/backend/main.py`: `from backend.{module_name}.routes import router as {module_name}_router` and `app.include_router({module_name}_router, prefix=\"/api/{module_name}\", tags=[\"{task.spec_name}\"])`. Always keep `GET /health` returning `{{\"status\": \"ok\"}}` and CORS.\n"
-        f"   - Frontend & UI Integration (FULL BACKEND-UI PARITY):\n"
-        f"     * CANONICAL LOCATION: `src/frontend/src/views/{module_name}/`, wired in `src/frontend/src/App.tsx` using module-prefixed page import aliases (e.g. `import OrdersPage from './views/orders/OrdersPage'`) to avoid `TS2300` collisions.\n"
-        f"       If a shared navbar/sidebar/Dashboard exists from an earlier spec, ADD visible navigation links/cards to this module respecting roles/permissions AND KEEP visible links to ALL previously registered modules in `App.tsx`. NEVER alter prior post-login redirect logic just to shortcut an E2E flow.\n"
-        f"     * PAGINATION & HIERARCHIES: render real pagination or server-side search controls when `total` exceeds page size; validate case-insensitive code uniqueness and transitive cycles (`A -> B -> A`).\n"
-        f"     * 50/50 EFFORT & FULL UI COVERAGE: every backend endpoint/resource MUST have real React views (tables, badges, create/edit forms/modals with `POST`/`PUT`/`PATCH`, action buttons for state changes, role changes, `/sync`, `/auth/token`, etc.) using `apiRequest`. Never leave orphan endpoints, unused exports in `src/frontend/src/api/`, or unreachable routes in `App.tsx`.\n"
-        f"     * FORM & VIEW INVARIANTS:\n"
-        f"       - Cover all equivalent state transitions, disable controls during async requests, and hide/block invalid actions on protected/immutable records.\n"
-        f"       - Use `<form noValidate>`; display field errors (`extractFieldErrors`, never raw JSON) and a general error banner on `422`/`409`/`403`; never fabricate dummy values on empty submit.\n"
-        f"       - On edit (`PUT`/`PATCH`), send `null`/`\"\"` explicitly when clearing optional fields, resync inputs after save, reset on `:id` change, and verify ownership/permissions before rendering editable forms for another user's resource.\n"
-        f"       - Modal actions MUST show errors/confirmations INSIDE the modal (never hidden behind the overlay); render one button per action per row (never duplicate buttons for different `data-testid`s); use `AbortController` or a request sequence counter in reactive search/filter views to discard stale responses. If this spec adds a filterable field to an upstream model, expose it in that model's create/edit/detail UI as well.\n"
-        f"       - If setup/registration already authenticates in backend, sync UI session state without forcing double login; on parameterized views use `useParams()` + `GET /.../{{id}}` (`GET /auth/me` for current user, never call admin endpoints from non-admin roles); isolate primary vs secondary fetches in separate `try/catch` blocks so a secondary `403` never blocks the main view; never swallow HTTP errors with `.catch(() => null)`; keep `data-testid`s mounted while saving.\n"
-        f"     * STYLING & API CLIENT: Tailwind CSS v3 + `lucide-react` (NO inline `style={{ ... }}`); always import `apiRequest` from `@/api/client` (NEVER raw `fetch` to `localhost`/`127.0.0.1`).\n"
-        f"     * FRONTEND TESTS: add Vitest + Testing Library tests in `src/frontend/src/**/*.test.tsx` covering forms, role guards, loading/empty/error states, and negative cases (`422`, `403`, `409`). Keep `data-testid`s mounted even when lists are empty. Never mock your own API in E2E.\n"
-        f"     * REAL E2E (ALIGNED IN THIS PASS): inspect `.kosmo/e2e/manifest.json` before finishing (keep `quality.json` flow `id`s) so it runs cleanly on an empty migrated DB: (a) complete `/setup` and seed users/entities via UI or `api` (`capture` + `${{var}}`) before `/login`; (b) use `@example.com` or `@company.com` emails (NEVER `.test`/`.invalid`/`.local`); (c) log out before switching users; (d) wait for common authenticated shell `expect_visible` or role-matching `expect_url` after `/login`/`/setup` submit BEFORE the next `goto`; (e) mark read-only flows `read_only: true` and ensure mutating flows trigger real `POST`/`PATCH`/`PUT`/`DELETE` calls.\n"
-        f"     * CROSS-PLATFORM: never set `NODE_ENV=...` or `process.env.NODE_ENV = 'test'` in `package.json`/tests; use `tmp_path`/`tempfile` in pytest (never `/tmp`).\n"
-        f"     * SECURITY, DATA INTEGRITY & CONCURRENCY:\n"
-        f"       - Auth & boundaries (`401 -> 403 -> 404`): when `quality.has_auth=true`, reuse upstream `get_current_user` / `/auth/login` / `AuthContext` if present, or implement real auth (`password_hash`, `POST /auth/login`, `POST /auth/logout`, `/login`). Enforce setup (`423`), role, and active-account guards symmetrically across ALL endpoints and helpers (including `get_current_user_optional`, which MUST catch invalid/expired tokens and return `None`, never `401`), authorizing `403` BEFORE `404` on foreign resources. Never authorize via `X-Actor-*`, `localStorage`, or UI role selectors (gate `/auth/dev-session` to `ALLOW_DEV_SESSION == '1'` or `ENVIRONMENT != 'production'`, and never auto-call it when password login exists). Use identical `samesite`/`secure` (`none`/`True` under HTTPS or `ENVIRONMENT=production`, `lax`/`False` locally) in both `set_cookie` and `delete_cookie`.\n"
-        f"       - Symmetric invariants & survival: use `payload.model_fields_set` in `PATCH`/`PUT` and validate resulting state before commit. Protect privileged/structural records by **resulting operational state** (never allow deactivating/demoting the sole admin). An owner `PATCH`/`PUT` must NEVER revert an admin withdrawal/lock; public/shared resource queries must exclude records whose owner account is inactive/suspended; avoid `db.commit()` inside `GET` handlers (recompute aggregates on write). Verify both sides of a relation remain active before operating.\n"
-        f"       - Persistence & concurrency: use `lambda: datetime.now(UTC)`, `joinedload`/`selectinload` against `N+1`, and {get_db_target().build_prompt_model_db_rule}. Back uniqueness/singleton rules with DB constraints/indexes + `IntegrityError -> 409`. In batch/sync jobs log audit events and wrap per-row `DataError`/`IntegrityError` in `db.begin_nested()`. In `tests/*.py`, wrap UUID strings in `uuid.UUID(...)` when calling `db.get(...)` on `Uuid(as_uuid=True)` columns.\n"
-        f"     * EXTERNAL SERVICES / AI: keys live only in backend env vars; add timeouts, error handling, and fake/double tests.\n"
-        f"     * IDENTITY & DESTRUCTIVE OPS: use declared identity keys only (never fuzzy first names); validate group ownership and test false positives / foreign IDs.\n"
-        f"     * BACKEND ENV: verify with `uv run ...` inside `src/backend`; never alter `pyproject.toml`/`uv.lock` to bypass cache/network or remove `ruff`/`pytest`/`httpx`.\n"
-        f"{files_section}\n"
-        f"6. Rigorously satisfy ALL Given/When/Then acceptance criteria in `specs/{task.spec_id}/requirements.md` and every `acceptance_criteria` + `ui_obligations` item in the Technical Contract, testing all actor/state extremes.\n"
-        f"7. Upstream dependencies (consume, do NOT reimplement):\n{dep_lines or '   (none)'}\n"
-        "8. Do not rewrite internal logic of already-implemented modules; only update shared files when needed to integrate this module (`App.tsx`, shared navbar/Dashboard links, `tests/conftest.py`).\n"
-        f"{planning_rule}"
-        f"10. {implemented_line}\n"
-        f"11. {verification_rules(task.level)}\n"
-        "12. DEPLOYMENT RULES (Render): strictly follow the 'Despliegue (Render)' section of `AGENTS.md` "
-        f"{get_db_target().build_prompt_deploy_summary}"
-        "`backend.main` package, `bun run build` -> `dist/`, Alembic without `create_all`, and FORBIDDEN to edit `render.yaml` or `Dockerfile`).\n"
-        "13. CONFIGURATION & BUILD AUTONOMY:\n"
+        opening_goal
+        + f"{lang_policy}\n\n"
+        + "STRICT RULES:\n"
+        + f"{changes_section}"
+        + f"{technical_section}"
+        + f"{project_context}\n"
+        + f"{tasks_rule}"
+        + "1. NO TEXT-ONLY OR PREMATURE EXIT:\n"
+        + "You are STRICTLY FORBIDDEN from ending your turn with only explanations, summaries, file reads, "
+        + "or plans without invoking file-creation/editing tools (`write` / `edit`). "
+        + "NEVER pause between Phase 1, Phase 2, Phase 3, or Phase 4 to emit progress updates like 'Phase 1 complete, proceeding step-by-step'—this CLI terminates as soon as you output final text without tool calls. "
+        + "Your job is to PHYSICALLY IMPLEMENT all working code and tests on disk continuously in this run (models, schemas, services, routes, views, and tests).\n\n"
+        + "2. PRE-CONFIGURED BASE INFRASTRUCTURE:\n"
+        + "Do NOT waste turns inspecting boilerplate: "
+        + "`src/backend/backend/database.py` exports `Base`, `SessionLocal`, `get_db`; "
+        + "`src/backend/backend/main.py` creates `app = FastAPI(...)`, CORS, and `GET /health`; "
+        + "`src/frontend/src/api/client.ts` exports `apiRequest` (`credentials: 'include'`, `VITE_API_URL || '/api'`); "
+        + "`src/frontend/vite.config.ts` configures `@ -> ./src` and `/api -> localhost:8000`; "
+        + "`src/frontend/vitest.config.ts` configures `jsdom`, `globals: true`, `setupFiles: ['./src/test/setup.ts']`; "
+        + "`src/frontend/src/App.tsx` mounts the root React router. "
+        + "When upstream modules exist (incremental spec), read only their `models.py`/`routes.py` and `App.tsx` to integrate.\n\n"
+        + reuse_rule_text
+        + "4. RELATIVE PATHS ONLY: Always use relative paths starting with `src/` (`src/backend/...`, `src/frontend/...`). NEVER use absolute paths or `/workspaces/`.\n\n"
+        + f"{contract.render_for_prompt()}\n"
+        + "5. CANONICAL ARCHITECTURE & DOMAIN FLEXIBILITY:\n"
+        + f"   - Backend package at `src/backend/backend/{module_name}/`: `__init__.py`, `models.py` (`backend.database.Base`), `schemas.py`, `services.py`, `routes.py` (`APIRouter`).\n"
+        + f"   - Helper modules, report exporters, or external service clients belong inside `{contract.backend_dir}/` or `{contract.frontend_dir}/`. NEVER create compatibility routes outside the contract.\n"
+        + f"   - Register router in `src/backend/backend/main.py`: `from backend.{module_name}.routes import router as {module_name}_router` and `app.include_router({module_name}_router, prefix=\"/api/{module_name}\", tags=[\"{task.spec_name}\"])`. Always keep `GET /health` returning `{{\"status\": \"ok\"}}` and CORS.\n"
+        + "   - Frontend & UI Integration (FULL BACKEND-UI PARITY):\n"
+        + f"     * CANONICAL LOCATION: `src/frontend/src/views/{module_name}/`, wired in `src/frontend/src/App.tsx` using module-prefixed page import aliases (e.g. `import OrdersPage from './views/orders/OrdersPage'`) to avoid `TS2300` collisions.\n"
+        + "       If a shared navbar/sidebar/Dashboard exists from an earlier spec, ADD visible navigation links/cards to this module respecting roles/permissions AND KEEP visible links to ALL previously registered modules in `App.tsx`. NEVER alter prior post-login redirect logic just to shortcut an E2E flow.\n"
+        + "     * PAGINATION & HIERARCHIES: render real pagination or server-side search controls when `total` exceeds page size; validate case-insensitive code uniqueness and transitive cycles (`A -> B -> A`).\n"
+        + "     * 50/50 EFFORT & FULL UI COVERAGE: every backend endpoint/resource MUST have real React views (tables, badges, create/edit forms/modals with `POST`/`PUT`/`PATCH`, action buttons for state changes, role changes, `/sync`, `/auth/token`, etc.) using `apiRequest`. Never leave orphan endpoints, unused exports in `src/frontend/src/api/`, or unreachable routes in `App.tsx`.\n"
+        + "     * FORM & VIEW INVARIANTS:\n"
+        + "       - Cover all equivalent state transitions, disable controls during async requests, and hide/block invalid actions on protected/immutable records.\n"
+        + "       - Use `<form noValidate>`; display field errors (`extractFieldErrors`, never raw JSON) and a general error banner on `422`/`409`/`403`; never fabricate dummy values on empty submit.\n"
+        + "       - On edit (`PUT`/`PATCH`), send `null`/`\"\"` explicitly when clearing optional fields, resync inputs after save, reset on `:id` change, and verify ownership/permissions before rendering editable forms for another user's resource.\n"
+        + "       - Modal actions MUST show errors/confirmations INSIDE the modal (never hidden behind the overlay); render one button per action per row (never duplicate buttons for different `data-testid`s); use `AbortController` or a request sequence counter in reactive search/filter views to discard stale responses. If this spec adds a filterable field to an upstream model, expose it in that model's create/edit/detail UI as well.\n"
+        + "       - If setup/registration already authenticates in backend, sync UI session state without forcing double login; on parameterized views use `useParams()` + `GET /.../{id}` (`GET /auth/me` for current user, never call admin endpoints from non-admin roles); isolate primary vs secondary fetches in separate `try/catch` blocks so a secondary `403` never blocks the main view; never swallow HTTP errors with `.catch(() => null)`; keep `data-testid`s mounted while saving.\n"
+        + "     * STYLING & API CLIENT: Tailwind CSS v3 + `lucide-react` (NO inline `style={ ... }`); always import `apiRequest` from `@/api/client` (NEVER raw `fetch` to `localhost`/`127.0.0.1`).\n"
+        + "     * FRONTEND TESTS: add Vitest + Testing Library tests in `src/frontend/src/**/*.test.tsx` covering forms, role guards, loading/empty/error states, and negative cases (`422`, `403`, `409`). Keep `data-testid`s mounted even when lists are empty. Never mock your own API in E2E.\n"
+        + "     * REAL E2E (ALIGNED IN THIS PASS): inspect `.kosmo/e2e/manifest.json` before finishing (keep `quality.json` flow `id`s) so it runs cleanly on an empty migrated DB: (a) complete `/setup` and seed users/entities via UI or `api` (`capture` + `${var}`) before `/login`; (b) use `@example.com` or `@company.com` emails (NEVER `.test`/`.invalid`/`.local`); (c) log out before switching users; (d) wait for common authenticated shell `expect_visible` or role-matching `expect_url` after `/login`/`/setup` submit BEFORE the next `goto`; (e) mark read-only flows `read_only: true` and ensure mutating flows trigger real `POST`/`PATCH`/`PUT`/`DELETE` calls.\n"
+        + "     * CROSS-PLATFORM: never set `NODE_ENV=...` or `process.env.NODE_ENV = 'test'` in `package.json`/tests; use `tmp_path`/`tempfile` in pytest (never `/tmp`).\n"
+        + "     * SECURITY, DATA INTEGRITY & CONCURRENCY:\n"
+        + "       - Auth & boundaries (`401 -> 403 -> 404`): when `quality.has_auth=true`, reuse upstream `get_current_user` / `/auth/login` / `AuthContext` if present, or implement real auth (`password_hash`, `POST /auth/login`, `POST /auth/logout`, `/login`). Enforce setup (`423`), role, and active-account guards symmetrically across ALL endpoints and helpers (including `get_current_user_optional`, which MUST catch invalid/expired tokens and return `None`, never `401`), authorizing `403` BEFORE `404` on foreign resources. Never authorize via `X-Actor-*`, `localStorage`, or UI role selectors (gate `/auth/dev-session` to `ALLOW_DEV_SESSION == '1'` or `ENVIRONMENT != 'production'`, and never auto-call it when password login exists). Use identical `samesite`/`secure` (`none`/`True` under HTTPS or `ENVIRONMENT=production`, `lax`/`False` locally) in both `set_cookie` and `delete_cookie`.\n"
+        + "       - Symmetric invariants & survival: use `payload.model_fields_set` in `PATCH`/`PUT` and validate resulting state before commit. Protect privileged/structural records by **resulting operational state** (never allow deactivating/demoting the sole admin). An owner `PATCH`/`PUT` must NEVER revert an admin withdrawal/lock; public/shared resource queries must exclude records whose owner account is inactive/suspended; avoid `db.commit()` inside `GET` handlers (recompute aggregates on write). Verify both sides of a relation remain active before operating.\n"
+        + f"       - Persistence & concurrency: use `lambda: datetime.now(UTC)`, `joinedload`/`selectinload` against `N+1`, and {get_db_target().build_prompt_model_db_rule}. Back uniqueness/singleton rules with DB constraints/indexes + `IntegrityError -> 409`. In batch/sync jobs log audit events and wrap per-row `DataError`/`IntegrityError` in `db.begin_nested()`. In `tests/*.py`, wrap UUID strings in `uuid.UUID(...)` when calling `db.get(...)` on `Uuid(as_uuid=True)` columns.\n"
+        + "     * EXTERNAL SERVICES / AI: keys live only in backend env vars; add timeouts, error handling, and fake/double tests.\n"
+        + "     * IDENTITY & DESTRUCTIVE OPS: use declared identity keys only (never fuzzy first names); validate group ownership and test false positives / foreign IDs.\n"
+        + "     * BACKEND ENV: verify with `uv run ...` inside `src/backend`; never alter `pyproject.toml`/`uv.lock` to bypass cache/network or remove `ruff`/`pytest`/`httpx`.\n"
+        + f"{files_section}\n"
+        + f"6. Rigorously satisfy ALL Given/When/Then acceptance criteria in `specs/{task.spec_id}/requirements.md` and every `acceptance_criteria` + `ui_obligations` item in the Technical Contract, testing all actor/state extremes.\n"
+        + f"7. Upstream dependencies (consume, do NOT reimplement):\n{dep_lines or '   (none)'}\n"
+        + cross_module_rule_text
+        + f"{planning_rule}"
+        + f"10. {implemented_line}\n"
+        + f"11. {verification_rules(task.level)}\n"
+        + "12. DEPLOYMENT RULES (Render): strictly follow the 'Despliegue (Render)' section of `AGENTS.md` "
+        + f"{get_db_target().build_prompt_deploy_summary}"
+        + "`backend.main` package, `bun run build` -> `dist/`, Alembic without `create_all`, and FORBIDDEN to edit `render.yaml` or `Dockerfile`).\n"
+        + "13. CONFIGURATION & BUILD AUTONOMY:\n"
         + (
             "If verification commands (`bun run build`, `tsc --noEmit`, `ruff check .`, `pytest`) require updating dependencies in `src/frontend/package.json` or `src/backend/pyproject.toml`, "
             "you are AUTHORIZED to do so. Ensure `package.json` has valid scripts (`\"build\": \"vite build\"`, `\"dev\": \"vite\"`), `client.ts` is wired, and `bun run build` succeeds.\n"
@@ -1484,8 +1545,22 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
             (workspace / repo_path).write_text(content, encoding="utf-8")
     write_manifest(workspace, task)
 
-    # specs/{spec_id}/*
+    visible_spec_ids: set[str] | None = None
+    if task.spec_id is not None:
+        visible_spec_ids = set(task.implemented_spec_ids)
+        visible_spec_ids.add(task.spec_id)
+        for changed_spec_id in getattr(task, "regeneration_changed_spec_ids", None) or []:
+            if changed_spec_id:
+                visible_spec_ids.add(changed_spec_id)
+
+    # specs/{spec_id}/* (excluye borradores de specs posteriores aún sin código para aislar el run actual)
     for spec in task.specs:
+        sid = str(spec.get("id") or "")
+        if visible_spec_ids is not None and sid not in visible_spec_ids:
+            stale_future_dir = specs_dir / sid
+            if stale_future_dir.exists():
+                shutil.rmtree(stale_future_dir, ignore_errors=True)
+            continue
         spec_docs = docs.get("specs", {}).get(spec.get("id"), {})
         if not spec_docs:
             continue
@@ -1506,6 +1581,8 @@ def write_workspace(workspace: Path, task: CodegenTask, docs: dict[str, Any]) ->
     # Contrato técnico legible en specs/ para GitHub; artefactos internos en .kosmo/ via helper determinista.
     for spec in task.specs:
         spec_id = str(spec.get("id"))
+        if visible_spec_ids is not None and spec_id not in visible_spec_ids:
+            continue
         technical_raw = docs.get("specs", {}).get(spec_id, {}).get("technical_requirements")
         if not technical_raw:
             continue

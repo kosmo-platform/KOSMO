@@ -27,6 +27,10 @@ from app.core.provider_catalog import (
 from app.modules.agents.config_service import AgentConfigService
 from app.modules.codegen.contracts import ArchitectureContract, workspace_file_summary
 from app.modules.codegen.project_context import build_project_context_from_docs
+from app.modules.codegen.regeneration_changes import (
+    SpecRegenerationChanges,
+    format_regeneration_changes_for_prompt,
+)
 from app.modules.codegen.schemas import CodegenError
 from app.modules.codegen.tasks_contract import (
     normalize_task_plan,
@@ -842,6 +846,41 @@ def _repair_e2e_flows_if_needed(
     return technical_contract_data
 
 
+def _contract_for_planning(
+    spec_name: str | None,
+    spec_id: str | None,
+    regeneration_spec_changes: list[SpecRegenerationChanges] | None = None,
+) -> ArchitectureContract:
+    extra_slugs = tuple(
+        change_entry.module_slug
+        for change_entry in (regeneration_spec_changes or [])
+        if change_entry.spec_id != spec_id
+    )
+    return ArchitectureContract.for_spec(
+        spec_name,
+        spec_id,
+        extra_module_slugs=extra_slugs,
+    )
+
+
+def _frozen_specs_for_changes(
+    specs: list[dict[str, Any]] | None,
+    implemented_spec_ids: set[str] | None,
+    regeneration_spec_changes: list[SpecRegenerationChanges] | None,
+) -> list[tuple[str, str]]:
+    changed_ids = {change_entry.spec_id for change_entry in (regeneration_spec_changes or [])}
+    implemented = implemented_spec_ids or set()
+    frozen: list[tuple[str, str]] = []
+    for spec_entry in specs or []:
+        sid = str(spec_entry.get("id") or "")
+        if not sid or sid not in implemented or sid in changed_ids:
+            continue
+        sname = str(spec_entry.get("name") or sid)
+        slug = ArchitectureContract.for_spec(sname, sid).module_slug
+        frozen.append((sname, slug))
+    return frozen
+
+
 def ensure_technical_requirements(
     *,
     project_id: str,
@@ -858,6 +897,8 @@ def ensure_technical_requirements(
     implemented_spec_ids: set[str] | None = None,
     workspace: Path | None = None,
     content_language: str = "es",
+    is_regeneration: bool = False,
+    regeneration_spec_changes: list[SpecRegenerationChanges] | None = None,
 ) -> None:
     """Garantiza un contrato técnico validado en BD (`technical_requirements`) para la spec."""
     del spec_description, spec_dependencies
@@ -865,8 +906,15 @@ def ensure_technical_requirements(
     requirements_text = str(spec_documents.get("requirements") or "").strip()
     if not requirements_text:
         return
-    contract = ArchitectureContract.for_spec(spec_name, spec_id)
-    if _try_reuse_existing_technical_contract(
+    contract = _contract_for_planning(spec_name, spec_id, regeneration_spec_changes)
+    frontier_changes = next(
+        (change_entry for change_entry in (regeneration_spec_changes or []) if change_entry.spec_id == spec_id),
+        None,
+    )
+    should_reuse_contract = (not is_regeneration) or (
+        frontier_changes is None or not frontier_changes.has_changes
+    )
+    if should_reuse_contract and _try_reuse_existing_technical_contract(
         project_id=project_id,
         spec_id=spec_id,
         spec_documents=spec_documents,
@@ -894,7 +942,20 @@ def ensure_technical_requirements(
         implemented_spec_ids,
         spec_id,
         workspace,
+        include_current_spec_on_regeneration=is_regeneration,
     )
+    if is_regeneration and regeneration_spec_changes:
+        frozen_specs = _frozen_specs_for_changes(specs, implemented_spec_ids, regeneration_spec_changes)
+        changes_section = format_regeneration_changes_for_prompt(
+            regeneration_spec_changes,
+            frozen_specs=frozen_specs,
+        )
+        incremental_context = (
+            changes_section
+            + "\n\nREGENERATION CONTRACT DIRECTIVE: Requirements/Overview changes supersede any conflicting section in previous Design. "
+            "Preserve contracts of UNCHANGED requirements and update/add/remove contracts strictly per the requested specification changes.\n\n"
+            + incremental_context
+        )
     preamble, req_sections = split_requirement_sections(requirements_text)
     candidates = candidate_planning_models(
         user_id=user_id,
@@ -1009,6 +1070,8 @@ def ensure_headless_tasks(
     implemented_spec_ids: set[str] | None = None,
     workspace: Path | None = None,
     content_language: str = "es",
+    is_regeneration: bool = False,
+    regeneration_spec_changes: list[SpecRegenerationChanges] | None = None,
 ) -> None:
     """Garantiza y valida un plan Markdown de tareas en BD para la spec."""
     del content_language
@@ -1017,10 +1080,25 @@ def ensure_headless_tasks(
     if not requirements_text:
         return
 
-    contract = ArchitectureContract.for_spec(spec_name, spec_id)
+    contract = _contract_for_planning(spec_name, spec_id, regeneration_spec_changes)
+    frontier_changes = next(
+        (change_entry for change_entry in (regeneration_spec_changes or []) if change_entry.spec_id == spec_id),
+        None,
+    )
+    required_reqs: set[str] | None = None
+    if is_regeneration:
+        if frontier_changes is not None:
+            required_reqs = {
+                req_id for req_id, _ in frontier_changes.added_requirements
+            } | {
+                req_id for req_id, _, _ in frontier_changes.modified_requirements
+            }
+        else:
+            required_reqs = set()
+
     existing_tasks = str(spec_documents.get("tasks") or "")
     task_plan_validation_errors: list[str] = []
-    if existing_tasks:
+    if existing_tasks and not is_regeneration:
         normalized_existing_tasks_plan = normalize_task_plan(existing_tasks, contract)
         task_plan_validation_errors = validate_task_plan(normalized_existing_tasks_plan, requirements_text, contract)
         if not task_plan_validation_errors:
@@ -1084,7 +1162,23 @@ def ensure_headless_tasks(
         implemented_spec_ids,
         spec_id,
         workspace,
+        include_current_spec_on_regeneration=is_regeneration,
     )
+    if is_regeneration and regeneration_spec_changes:
+        frozen_specs = _frozen_specs_for_changes(specs, implemented_spec_ids, regeneration_spec_changes)
+        changes_section = format_regeneration_changes_for_prompt(
+            regeneration_spec_changes,
+            frozen_specs=frozen_specs,
+        )
+        incremental_context = (
+            changes_section
+            + "\n\nINCREMENTAL TASK PLANNING RULES (MANDATORY):\n"
+            "- Code already exists in `src/`. Do NOT emit tasks to scaffold or rewrite UNCHANGED requirements.\n"
+            "- Emit focused `### TASK-XX:` items ONLY for ADDED, MODIFIED, or REMOVED specification changes above "
+            "(plus a new forward Alembic migration task if models/columns change, and regression test tasks).\n"
+            "- Reference existing files in `src/` to edit (`edit` existing models, routes, views, tests).\n\n"
+            + incremental_context
+        )
     validation_errors: list[str] | None = task_plan_validation_errors or None
     tasks_content: str | None = existing_tasks
     candidates = candidate_planning_models(
@@ -1122,7 +1216,12 @@ def ensure_headless_tasks(
             ]
             continue
         tasks_content = normalize_task_plan(tasks_content, contract)
-        task_plan_validation_errors = validate_task_plan(tasks_content, requirements_text, contract)
+        task_plan_validation_errors = validate_task_plan(
+            tasks_content,
+            requirements_text,
+            contract,
+            required_requirement_ids=required_reqs,
+        )
         if not task_plan_validation_errors:
             break
         if len(tasks_content) >= 18000:
@@ -1158,7 +1257,12 @@ def ensure_headless_tasks(
             if not backup_tasks_text:
                 continue
             backup_tasks_text = normalize_task_plan(backup_tasks_text, contract)
-            backup_issues = validate_task_plan(backup_tasks_text, requirements_text, contract)
+            backup_issues = validate_task_plan(
+                backup_tasks_text,
+                requirements_text,
+                contract,
+                required_requirement_ids=required_reqs,
+            )
             if not backup_issues:
                 tasks_content = backup_tasks_text
                 task_plan_validation_errors = []

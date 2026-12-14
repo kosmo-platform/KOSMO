@@ -11,16 +11,16 @@ import {
   Sparkles,
   Cpu,
   ChevronDown,
+  RefreshCw,
+  Lock,
 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { useCodeGen } from "@/hooks/use-codegen";
 import { useCodegenSettings } from "@/hooks/use-codegen-settings";
 import { useProjectGithub } from "@/hooks/use-project-github";
 import { useDeployment } from "@/hooks/use-deployment";
 import { useCodegenResult } from "@/hooks/use-codegen-result";
 import { useAuth } from "@/hooks/use-auth";
-import { resetCodegen } from "@/lib/api/api";
+import type { SpecCodegenEligibility } from "@/lib/api/api";
 import { RenderDeploymentStatusBadge } from "@/components/kosmo/deployments/RenderDeploymentStatusBadge";
 
 function summarizeCitizenWarnings(warnings: string[], t: TFunction): string[] {
@@ -79,6 +79,10 @@ export function CodeGenView({
   specName,
   displaySpecName,
   projectName,
+  specEligibility,
+  onRegenerateCode,
+  onRetryGenerate,
+  onNavigateToSpec,
   onGenerated,
   onOpenSettings,
   onOpenAgents,
@@ -90,6 +94,10 @@ export function CodeGenView({
   specName: string | null;
   displaySpecName?: string | null;
   projectName?: string;
+  specEligibility?: SpecCodegenEligibility | null;
+  onRegenerateCode?: () => void;
+  onRetryGenerate?: () => void;
+  onNavigateToSpec?: (specId: string) => void;
   onGenerated?: () => void;
   onOpenSettings?: () => void;
   onOpenAgents?: () => void;
@@ -210,29 +218,33 @@ export function CodeGenView({
       expectedUrls.api || (web.includes("-web.") ? web.replace("-web.", "-api.") : "");
     confirmUrls({ web, api: derivedApi });
   };
-  const queryClient = useQueryClient();
-  const [isResetting, setIsResetting] = useState(false);
 
-  const handleResetAndRegenerate = async () => {
-    if (!session?.access_token) return;
-    setIsResetting(true);
-    try {
-      await resetCodegen(session.access_token, projectId, specId);
-      resetState();
-      window.dispatchEvent(new CustomEvent("kosmo:refresh-generated", { detail: { projectId } }));
-      queryClient.invalidateQueries({ queryKey: ["project_documents_lock", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["project_documents", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["codegen_result"] });
-      toast.success(
-        t(
-          "codegen.resetSuccess",
-          "Estado de generación reiniciado exitosamente. Ahora puedes volver a generar código para este apartado.",
-        ),
-      );
-    } catch (err: unknown) {
-      toast.error((err as Error)?.message || t("codegen.resetError", "Error al reiniciar"));
-    } finally {
-      setIsResetting(false);
+  const triggerGenerateFallback = (mode: "generate" | "regenerate") =>
+    startGeneration({
+      projectId,
+      projectName: projectName ?? "",
+      specId,
+      specName,
+      mode,
+      userId: user?.id,
+      token: session?.access_token,
+      onDone: onGenerated,
+    });
+
+  const handleRegenerate = () => {
+    if (onRegenerateCode) {
+      onRegenerateCode();
+    } else {
+      triggerGenerateFallback("regenerate");
+    }
+  };
+
+  const handleRetryFirstGenerate = () => {
+    resetState();
+    if (onRetryGenerate) {
+      onRetryGenerate();
+    } else {
+      triggerGenerateFallback("generate");
     }
   };
 
@@ -249,6 +261,7 @@ export function CodeGenView({
     });
 
   const showErrorBanner =
+    !completed &&
     status === "error" &&
     isThisSpec &&
     !!lastError &&
@@ -257,6 +270,16 @@ export function CodeGenView({
       !githubRequired &&
       (lastErrorCode === "github_repo_missing" || lastErrorCode === "github_not_linked")
     );
+  const regenerationFailureCode =
+    status === "error" && isThisSpec && !isPushFailed
+      ? lastErrorCode
+      : storedResult?.regeneration_status && storedResult.regeneration_status !== "running"
+        ? storedResult.regeneration_status
+        : null;
+  const regenerationFailureDetail =
+    (status === "error" && isThisSpec && !isPushFailed ? lastError : null) ??
+    storedResult?.regeneration_error ??
+    null;
   const showReadyState =
     !(isGenerating && isThisSpec) && !completed && !showErrorBanner && !githubMissing;
 
@@ -402,15 +425,94 @@ export function CodeGenView({
                 </button>
               )}
               <button
-                onClick={handleResetAndRegenerate}
-                disabled={isResetting}
-                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-100/60 dark:bg-emerald-950/60 px-4 py-2 text-xs font-medium text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200/60 transition-colors cursor-pointer disabled:opacity-50"
-                title={t("codegen.resetCompletedRun")}
+                id="codegen-regenerate-btn"
+                onClick={handleRegenerate}
+                disabled={isGenerating || !(specEligibility?.can_regenerate ?? false)}
+                title={specEligibility?.blocked_message ?? t("codegen.noChangesToRegenerate")}
+                className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-medium transition-colors ${
+                  specEligibility?.can_regenerate && !isGenerating
+                    ? "border-emerald-400 dark:border-emerald-700 bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer shadow-2xs"
+                    : "border-border bg-muted/60 text-muted-foreground cursor-not-allowed opacity-65"
+                }`}
               >
-                {isResetting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                {t("codegen.generateAgain")}
+                <RefreshCw className="h-3.5 w-3.5" />
+                {specEligibility?.can_regenerate
+                  ? t("codegen.regenerateWithChanges")
+                  : t("codegen.regenerateCode")}
               </button>
             </div>
+
+            {/* Estado SSOT de regeneración y cambios pendientes */}
+            {specEligibility && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                  specEligibility.role === "implemented_superseded"
+                    ? "border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300"
+                    : specEligibility.can_regenerate
+                      ? "border-emerald-200 dark:border-emerald-900/60 bg-card text-emerald-800 dark:text-emerald-300"
+                      : "border-border bg-card text-muted-foreground"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {specEligibility.role === "implemented_superseded" ? (
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                  ) : null}
+                  <span>
+                    {specEligibility.role === "implemented_superseded"
+                      ? t("codegen.supersededByFrontierHint", {
+                          name: specEligibility.frontier_spec_name || "",
+                        })
+                      : specEligibility.can_regenerate
+                        ? t("codegen.pendingChangedSpecsHint", {
+                            specs: specEligibility.pending_changed_specs
+                              .map((item) => item.name)
+                              .join(", "),
+                          })
+                        : t("codegen.noChangesToRegenerate")}
+                  </span>
+                </div>
+                {specEligibility.role === "implemented_superseded" &&
+                  specEligibility.frontier_spec_id &&
+                  onNavigateToSpec && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateToSpec(specEligibility.frontier_spec_id!)}
+                      className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      {t("codegen.goToFrontierSpec", {
+                        name: specEligibility.frontier_spec_name || "",
+                      })}
+                    </button>
+                  )}
+              </div>
+            )}
+
+            {/* Aviso de último intento fallido de regeneración (conserva commit previo válido) */}
+            {(regenerationFailureCode || regenerationFailureDetail) && (
+              <div className="rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/60 dark:bg-red-950/20 p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-red-900 dark:text-red-200">
+                    {t("codegen.regenerationAttemptFailed")}
+                  </span>
+                  {regenerationFailureCode === "insufficient_balance" && onOpenApiKeys && (
+                    <button
+                      type="button"
+                      onClick={onOpenApiKeys}
+                      className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                    >
+                      {t("workspace.goToApiKeys")}
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-red-800 dark:text-red-300">
+                  {regenerationFailureCode
+                    ? t(`codegen.errors.${regenerationFailureCode}`, {
+                        defaultValue: regenerationFailureDetail || t("codegen.generationError"),
+                      })
+                    : regenerationFailureDetail}
+                </p>
+              </div>
+            )}
 
             {/* Despliegue en Render */}
             <div className="rounded-xl border border-border bg-card p-4 space-y-2">
@@ -710,6 +812,26 @@ export function CodeGenView({
               </div>
             </div>
 
+            {specEligibility?.blocked_reason === "pending_frontier_regeneration" && (
+              <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20 p-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
+                  <Lock className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>{specEligibility.blocked_message}</span>
+                </div>
+                {specEligibility.frontier_spec_id && onNavigateToSpec && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateToSpec(specEligibility.frontier_spec_id!)}
+                    className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                  >
+                    {t("codegen.goToFrontierSpec", {
+                      name: specEligibility.frontier_spec_name || "",
+                    })}
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="grid gap-3 md:grid-cols-3">
               {[1, 2, 3].map((step) => (
                 <div key={step} className="rounded-xl border border-border bg-card p-3.5 space-y-1">
@@ -741,6 +863,26 @@ export function CodeGenView({
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
                   {t("codegen.techStackDesc")}
                 </p>
+                {specEligibility?.blocked_reason === "pending_frontier_regeneration" && (
+                  <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20 p-3.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
+                      <Lock className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <span>{specEligibility.blocked_message}</span>
+                    </div>
+                    {specEligibility.frontier_spec_id && onNavigateToSpec && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigateToSpec(specEligibility.frontier_spec_id!)}
+                        className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                      >
+                        {t("codegen.goToFrontierSpec", {
+                          name: specEligibility.frontier_spec_name || "",
+                        })}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="grid gap-3 md:grid-cols-3">
                   <div className="rounded-lg border border-border bg-muted/30 p-3">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -863,6 +1005,37 @@ export function CodeGenView({
                   )}
                 </>
               )}
+              {lastErrorCode === "insufficient_balance" && (
+                <>
+                  {onOpenApiKeys && (
+                    <button
+                      onClick={onOpenApiKeys}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                    >
+                      {t("workspace.goToApiKeys")}
+                    </button>
+                  )}
+                  <button
+                    onClick={handleRetryFirstGenerate}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> {t("codegen.retryGeneration")}
+                  </button>
+                </>
+              )}
+              {lastErrorCode !== "insufficient_balance" &&
+                lastErrorCode !== "agent_code_not_configured" &&
+                lastErrorCode !== "llm_key_missing" &&
+                lastErrorCode !== "github_repo_missing" &&
+                lastErrorCode !== "github_not_linked" &&
+                lastErrorCode !== "github_push_failed" && (
+                  <button
+                    onClick={handleRetryFirstGenerate}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> {t("codegen.retryGeneration")}
+                  </button>
+                )}
               {onOpenSettings && (
                 <button
                   onClick={onOpenSettings}

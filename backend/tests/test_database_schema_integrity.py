@@ -41,6 +41,26 @@ def test_orm_metadata_reflects_normalized_postgres_schema() -> None:
     doc_fk_names = {fk.constraint.name for fk in Document.__table__.foreign_keys if fk.constraint}
     assert "fk_documents_spec_project_specs" in doc_fk_names
 
+    assert "codegen_spec_snapshots" in Base.metadata.tables
+    snapshot_cols = set(central_models.CodegenSpecSnapshot.__table__.c.keys())
+    assert {
+        "project_id",
+        "spec_id",
+        "overview_hash",
+        "overview_text",
+        "requirements_hash",
+        "requirements_text",
+        "technical_requirements_json",
+        "tasks_markdown",
+        "commit_sha",
+    }.issubset(snapshot_cols)
+    snapshot_fk_names = {
+        fk.constraint.name
+        for fk in central_models.CodegenSpecSnapshot.__table__.foreign_keys
+        if fk.constraint
+    }
+    assert "fk_codegen_spec_snapshots_spec_project_specs" in snapshot_fk_names
+
     agent_cfg_cols = set(AgentConfig.__table__.c.keys())
     assert "project_id" in agent_cfg_cols
     agent_cfg_fks = {(fk.column.table.name, fk.ondelete) for fk in AgentConfig.__table__.foreign_keys}

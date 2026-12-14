@@ -23,10 +23,24 @@ def build_module_package_name(spec_name: str) -> str:
 class ArchitectureContract:
     module_slug: str
     spec_id: str | None = None
+    extra_module_slugs: tuple[str, ...] = ()
 
     @classmethod
-    def for_spec(cls, spec_name: str | None, spec_id: str | None = None) -> ArchitectureContract:
-        return cls(module_slug=build_module_package_name(spec_name or "modulo"), spec_id=spec_id)
+    def for_spec(
+        cls,
+        spec_name: str | None,
+        spec_id: str | None = None,
+        *,
+        extra_module_slugs: tuple[str, ...] = (),
+    ) -> ArchitectureContract:
+        normalized_extra = tuple(
+            slug for slug in dict.fromkeys(extra_module_slugs) if slug and slug != build_module_package_name(spec_name or "modulo")
+        )
+        return cls(
+            module_slug=build_module_package_name(spec_name or "modulo"),
+            spec_id=spec_id,
+            extra_module_slugs=normalized_extra,
+        )
 
     @property
     def backend_dir(self) -> str:
@@ -46,8 +60,13 @@ class ArchitectureContract:
 
     def allowed_paths(self) -> tuple[str, ...]:
         """Prefijos canónicos permitidos para tareas y cambios de código."""
+        extra_paths: list[str] = []
+        for slug in self.extra_module_slugs:
+            extra_paths.append(f"src/backend/backend/{slug}/")
+            extra_paths.append(f"src/frontend/src/views/{slug}/")
         return (
             f"{self.backend_dir}/",
+            *extra_paths,
             "src/backend/backend/main.py",
             "src/backend/backend/database.py",
             "src/backend/backend/__init__.py",

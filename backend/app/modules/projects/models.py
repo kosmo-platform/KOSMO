@@ -45,6 +45,7 @@ GATE_AND_CHAT_DOCUMENT_KEYS = (*DOCUMENT_KEYS, "discovery")
 
 if TYPE_CHECKING:
     from app.modules.agents.models import ChatMessage, TokenUsageLog
+    from app.modules.codegen.models import CodegenSpecSnapshot
     from app.modules.deployments.models import Deployment
     from app.modules.quality_gates.models import AnalysisReport, Checklist, ClarifySession
 
@@ -129,6 +130,12 @@ class Project(Base):
     clarify_sessions: Mapped[list[ClarifySession]] = relationship(
         "ClarifySession", back_populates="project", cascade="all, delete-orphan"
     )
+    codegen_spec_snapshots: Mapped[list[CodegenSpecSnapshot]] = relationship(
+        "CodegenSpecSnapshot",
+        back_populates="project",
+        cascade="all, delete-orphan",
+        overlaps="codegen_spec_snapshot,spec",
+    )
 
     __table_args__ = (
         CheckConstraint("content_language IN ('es', 'en')", name="projects_content_language_check"),
@@ -166,6 +173,13 @@ class Spec(Base):
     project: Mapped[Project] = relationship("Project", back_populates="specs")
     documents: Mapped[list[Document]] = relationship(
         "Document", back_populates="spec", cascade="all, delete-orphan", overlaps="documents"
+    )
+    codegen_spec_snapshot: Mapped[CodegenSpecSnapshot | None] = relationship(
+        "CodegenSpecSnapshot",
+        back_populates="spec",
+        uselist=False,
+        cascade="all, delete-orphan",
+        overlaps="codegen_spec_snapshots,project",
     )
 
     # Dependencias relacionales N:M

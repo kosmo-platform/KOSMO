@@ -96,6 +96,8 @@ def validate_task_plan(
     tasks_text: str,
     requirements_text: str,
     contract: ArchitectureContract,
+    *,
+    required_requirement_ids: set[str] | None = None,
 ) -> list[str]:
     tasks = parse_task_plan(tasks_text)
     issues: list[str] = []
@@ -108,7 +110,7 @@ def validate_task_plan(
         if task.task_id in seen:
             issues.append(f"{task.task_id}: identificador duplicado.")
         seen.add(task.task_id)
-        if not task.requirement_ids:
+        if not task.requirement_ids and required_requirement_ids is None:
             issues.append(f"{task.task_id}: no declara ningún REQ-XX.")
         covered.update(task.requirement_ids)
         if not task.acceptance:
@@ -125,7 +127,11 @@ def validate_task_plan(
                 if dependency_id == task.task_id:
                     issues.append(f"{task.task_id}: no puede depender de sí misma.")
 
-    expected_reqs = requirement_ids_from_text(requirements_text)
+    expected_reqs = (
+        required_requirement_ids
+        if required_requirement_ids is not None
+        else requirement_ids_from_text(requirements_text)
+    )
     missing = sorted(expected_reqs - covered)
     if missing:
         issues.append(

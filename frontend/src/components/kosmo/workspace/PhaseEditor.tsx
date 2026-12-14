@@ -323,6 +323,7 @@ export function PhaseEditor({
       setToastMessage(t("common.saved", "Guardado exitosamente"));
       setShowToast(true);
       setTimeout(() => setShowToast(false), 2000);
+      window.dispatchEvent(new CustomEvent("kosmo:refresh-generated", { detail: { projectId } }));
       return true;
     } catch (err) {
       console.error("Error guardando documento:", err);

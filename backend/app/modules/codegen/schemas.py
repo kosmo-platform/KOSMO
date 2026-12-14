@@ -13,6 +13,7 @@ class CodegenRequest(BaseModel):
     del sistema (settings): si el cliente no los envía, valen CODEGEN_* del .env."""
 
     spec_id: str | None = None
+    mode: Literal["auto", "generate", "regenerate"] = "auto"
     level: str | None = Field(default=None, pattern="^(static-pure|static-lint|full)$")
     retention: str | None = Field(default=None, pattern="^(keep|delete)$")
     sync_github: bool | None = None
@@ -24,9 +25,44 @@ class CodegenCancelRequest(BaseModel):
     spec_id: str | None = None
 
 
-class CodegenResetRequest(BaseModel):
-    spec_id: str | None = None
-    from_phase: str | None = None
+class PendingChangedSpecRef(BaseModel):
+    id: str
+    name: str
+
+
+class SpecCodegenEligibility(BaseModel):
+    spec_id: str
+    spec_name: str
+    role: Literal[
+        "implemented_superseded",
+        "active_frontier",
+        "next_pending",
+        "locked_future",
+    ]
+    is_implemented: bool
+    can_generate: bool
+    can_regenerate: bool
+    has_own_doc_changes: bool = False
+    has_compiled_snapshot: bool = False
+    pending_changed_specs: list[PendingChangedSpecRef] = Field(default_factory=list)
+    blocked_reason: str | None = None
+    blocked_message: str | None = None
+    frontier_spec_id: str | None = None
+    frontier_spec_name: str | None = None
+
+
+class ProjectCodegenEligibilityResponse(BaseModel):
+    project_id: str
+    strict_spec_order: bool
+    lock_mode: Literal["blocking", "read-only", "free"]
+    project_locked: bool
+    running_spec_id: str | None = None
+    active_frontier_spec_id: str | None = None
+    active_frontier_spec_name: str | None = None
+    first_pending_spec_id: str | None = None
+    has_pending_frontier_changes: bool = False
+    pending_changed_spec_ids: list[str] = Field(default_factory=list)
+    specs: dict[str, SpecCodegenEligibility] = Field(default_factory=dict)
 
 
 class TechnologyStackDescriptor(BaseModel):
@@ -128,6 +164,9 @@ class CodegenTask:
     _cost_accumulated: bool = False
     usage_recorded: bool = False
     session_id: str | None = None
+    is_regeneration: bool = False
+    regeneration_changed_spec_ids: list[str] = field(default_factory=list)
+    regeneration_spec_changes: list[Any] = field(default_factory=list)
     _pending_planning: dict[str, Any] | None = field(default=None, repr=False)
 
     @property

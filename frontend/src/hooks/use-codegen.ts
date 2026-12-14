@@ -1016,6 +1016,7 @@ export function useCodeGen() {
       userId?: string | null;
       specId?: string | null;
       specName?: string | null;
+      mode?: "auto" | "generate" | "regenerate";
       token?: string | null;
       level?: string;
       retention?: string;
@@ -1082,6 +1083,7 @@ export function useCodeGen() {
         opts.projectId,
         {
           spec_id: opts.specId ?? null,
+          mode: opts.mode ?? "auto",
           level: opts.level,
           retention: opts.retention,
           sync_github: opts.syncGithub,

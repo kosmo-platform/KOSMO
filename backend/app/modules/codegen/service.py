@@ -65,6 +65,10 @@ from app.modules.codegen.events import (
     event,
     status_event,
 )
+from app.modules.codegen.regeneration_changes import (
+    SpecRegenerationChanges,
+    analyze_spec_changes_for_regeneration,
+)
 from app.modules.codegen.schemas import CodegenArtifacts, CodegenError, CodegenRequest, CodegenTask
 from app.modules.codegen.strategies import CodegenStrategy, ContainerStrategy, strategy_for
 from app.modules.codegen.technical_requirements import (
@@ -199,36 +203,6 @@ class CodegenService:
                 documents["specs"].setdefault(spec_id_str, {})[doc_key] = content
 
         workspace_dir = project_workspace(user_id, project_id)
-        # Los hashes viven dentro del contrato oculto. Si cambian requisitos, visión o diseño,
-        # se invalida el contrato y el plan de tareas aunque los IDs REQ sigan iguales.
-        if spec_id:
-            spec_documents = documents.get("specs", {}).setdefault(spec_id, {})
-            requirements_text = str(spec_documents.get("requirements") or "").strip()
-            overview_text = str(spec_documents.get("overview") or "").strip()
-            design_text = str(spec_documents.get("design") or "").strip()
-            spec_inputs_text = f"{requirements_text}\n---\n{overview_text}\n---\n{design_text}"
-            technical_raw = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
-            if technical_raw and requirements_text:
-                with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
-                    prior_state = json.loads(technical_raw)
-                    prior_req_hash = str(prior_state.get("requirements_hash") or "")
-                    prior_inputs_hash = str(prior_state.get("spec_inputs_hash") or "")
-                    inputs_changed = (
-                        bool(prior_inputs_hash)
-                        and prior_inputs_hash != technical_content_hash(spec_inputs_text)
-                    )
-                    req_changed = (
-                        bool(prior_req_hash)
-                        and prior_req_hash != technical_content_hash(requirements_text)
-                    )
-                    if req_changed or inputs_changed:
-                        spec_documents.pop(TECHNICAL_REQUIREMENTS_DOC_KEY, None)
-                        spec_documents.pop("tasks", None)
-                        spec_documents.pop("tasks_json", None)
-                        logger.info(
-                            "[CodegenService] Documentos base cambiados para spec %s; se regenerarán contrato y tareas",
-                            spec_id,
-                        )
         api_keys = ApiKeysService().get_keys(user_id)
         if payload.publish_only and not publishable:
             raise CodegenError("code_not_generated", "No hay código verificado para publicar en esta especificación", 409)
@@ -240,17 +214,85 @@ class CodegenService:
             )
         )
 
+        is_regeneration = False
+        regeneration_spec_changes: list[SpecRegenerationChanges] = []
         should_plan_spec = bool(spec_id and not payload.publish_only and provider and model)
         pending_planning: dict[str, Any] | None = None
-        if should_plan_spec:
+        if spec_id and not payload.publish_only:
             from app.modules.codegen.lock import CodegenLock, LockedError
 
+            lock_guard = CodegenLock(project_id)
             busy = self.get_active_generation(project_id) is not None
-            try:
-                CodegenLock(project_id).assert_codegen_allowed(spec_id, busy)
-            except LockedError as exc:
-                raise CodegenError(exc.code, exc.message, 409) from exc
+            if should_plan_spec:
+                try:
+                    is_regeneration = lock_guard.assert_codegen_allowed(
+                        spec_id, busy, mode=payload.mode
+                    )
+                except LockedError as exc:
+                    raise CodegenError(exc.code, exc.message, 409) from exc
+            else:
+                is_regeneration = payload.mode == "regenerate" or (
+                    payload.mode == "auto" and spec_id in implemented_spec_ids
+                )
 
+            if is_regeneration:
+                eligibility = lock_guard.evaluate_eligibility(active_run=None)
+                snapshots_by_spec = lock_guard.compiled_snapshots_map()
+                spec_state = eligibility.specs.get(spec_id)
+                changed_spec_refs = (
+                    spec_state.pending_changed_specs
+                    if spec_state is not None
+                    else []
+                )
+                for changed_ref in changed_spec_refs:
+                    snap = snapshots_by_spec.get(changed_ref.id, {})
+                    curr_spec_docs = documents.get("specs", {}).get(changed_ref.id, {})
+                    spec_changes = analyze_spec_changes_for_regeneration(
+                        spec_id=changed_ref.id,
+                        spec_name=changed_ref.name,
+                        previous_overview=snap.get("overview_text", ""),
+                        current_overview=str(curr_spec_docs.get("overview") or ""),
+                        previous_requirements=snap.get("requirements_text", ""),
+                        current_requirements=str(curr_spec_docs.get("requirements") or ""),
+                        previous_technical_requirements_json=snap.get(
+                            "technical_requirements_json", ""
+                        ),
+                        previous_tasks_markdown=snap.get("tasks_markdown", ""),
+                    )
+                    if spec_changes.has_changes:
+                        regeneration_spec_changes.append(spec_changes)
+            else:
+                # Generación inicial: si cambian requisitos/visión/diseño antes del código,
+                # invalida contrato y tareas para reconstruirlos limpios desde cero.
+                spec_documents = documents.get("specs", {}).setdefault(spec_id, {})
+                requirements_text = str(spec_documents.get("requirements") or "").strip()
+                overview_text = str(spec_documents.get("overview") or "").strip()
+                design_text = str(spec_documents.get("design") or "").strip()
+                spec_inputs_text = f"{requirements_text}\n---\n{overview_text}\n---\n{design_text}"
+                technical_raw = str(spec_documents.get(TECHNICAL_REQUIREMENTS_DOC_KEY) or "")
+                if technical_raw and requirements_text:
+                    with contextlib.suppress(ValueError, TypeError, json.JSONDecodeError):
+                        prior_state = json.loads(technical_raw)
+                        prior_req_hash = str(prior_state.get("requirements_hash") or "")
+                        prior_inputs_hash = str(prior_state.get("spec_inputs_hash") or "")
+                        inputs_changed = (
+                            bool(prior_inputs_hash)
+                            and prior_inputs_hash != technical_content_hash(spec_inputs_text)
+                        )
+                        req_changed = (
+                            bool(prior_req_hash)
+                            and prior_req_hash != technical_content_hash(requirements_text)
+                        )
+                        if req_changed or inputs_changed:
+                            spec_documents.pop(TECHNICAL_REQUIREMENTS_DOC_KEY, None)
+                            spec_documents.pop("tasks", None)
+                            spec_documents.pop("tasks_json", None)
+                            logger.info(
+                                "[CodegenService] Documentos base cambiados para spec %s; se regenerarán contrato y tareas",
+                                spec_id,
+                            )
+
+        if should_plan_spec:
             planning_kwargs: dict[str, Any] = {
                 "project_id": project_id,
                 "user_id": user_id,
@@ -266,6 +308,8 @@ class CodegenService:
                 "implemented_spec_ids": implemented_spec_ids,
                 "workspace": workspace_dir,
                 "content_language": content_language,
+                "is_regeneration": is_regeneration,
+                "regeneration_spec_changes": regeneration_spec_changes or None,
             }
             if defer_planning:
                 pending_planning = {
@@ -315,6 +359,9 @@ class CodegenService:
             implemented_spec_ids=implemented_spec_ids,
             started_at=datetime.now(UTC).isoformat(),
             publish_only=payload.publish_only,
+            is_regeneration=is_regeneration,
+            regeneration_changed_spec_ids=[item.spec_id for item in regeneration_spec_changes],
+            regeneration_spec_changes=regeneration_spec_changes,
             _pending_planning=pending_planning,
         )
         return task
@@ -466,7 +513,8 @@ class CodegenService:
         if task.publish_only:
             return ("project_busy", "Hay otra ejecución activa en este proyecto") if busy else None
         try:
-            CodegenLock(task.project_id).assert_codegen_allowed(task.spec_id, busy)
+            run_mode = "regenerate" if getattr(task, "is_regeneration", False) else "generate"
+            CodegenLock(task.project_id).assert_codegen_allowed(task.spec_id, busy, mode=run_mode)
             return None
         except LockedError as exc:
             return exc.code, exc.message
@@ -893,7 +941,7 @@ class CodegenService:
             if was_cloned:
                 self._emit_and_record_event(task, status_event("cloning", "restaurando código desde GitHub"))
 
-        if was_cloned and not task.implemented_spec_ids:
+        if was_cloned and not task.implemented_spec_ids and not getattr(task, "is_regeneration", False):
             workspace_git.clean_first_spec_workspace(task.workspace_dir)
 
         prior_git_head = workspace_git.git_head_sha(task.workspace_dir)
@@ -1353,7 +1401,7 @@ class CodegenService:
             if remediation_error:
                 err_code = remediation_error.get("code") or "error"
                 if (
-                    err_code in ("insufficient_balance", "timeout")
+                    err_code == "timeout"
                     and checkpoint_commit_sha
                     and not static_gates.deploy_contract_fatal(task.workspace_dir, include_frontend=True)
                 ):
@@ -1462,13 +1510,27 @@ class CodegenService:
             active = self.get_active_generation(task.project_id)
             owns_workspace = active is None or active.run_id == task.run_id
             should_purge = task.cancel_requested and owns_workspace
-            preserve_prior_specs = bool(task.spec_id and task.implemented_spec_ids and task.retention == "keep")
+            is_regeneration = bool(getattr(task, "is_regeneration", False))
+            failed_run = outcome not in ("completed", "push_failed")
+            preserve_prior_specs = bool(
+                (is_regeneration or (task.spec_id and task.implemented_spec_ids))
+                and task.retention == "keep"
+            )
+            delete_failed_workspace = (
+                failed_run
+                and owns_workspace
+                and task.retention == "delete"
+            )
             retain = True
             if handle is not None:
-                if (should_purge and not preserve_prior_specs) or (task.retention == "delete" and push_ok):
+                if (
+                    (should_purge and not preserve_prior_specs)
+                    or delete_failed_workspace
+                    or (task.retention == "delete" and push_ok)
+                ):
                     retain = False
                 strategy.cleanup(handle, retain_files=retain)
-                if should_purge and not preserve_prior_specs:
+                if (should_purge and not preserve_prior_specs) or delete_failed_workspace:
                     with contextlib.suppress(Exception):
                         if handle.workspace_dir.exists():
                             shutil.rmtree(handle.workspace_dir, ignore_errors=True)
@@ -1480,10 +1542,10 @@ class CodegenService:
                 handle is not None
                 and retain
                 and prior_git_head
-                and (should_purge or outcome not in ("completed", "push_failed"))
+                and (should_purge or failed_run)
             ):
                 await asyncio.to_thread(workspace_git.restore_git_baseline, handle.workspace_dir, prior_git_head)
-            if should_purge:
+            if should_purge and not is_regeneration:
                 with contextlib.suppress(Exception):
                     self.reset_project_code(
                         task.user_id,
@@ -1751,7 +1813,6 @@ class CodegenService:
         user_id: str,
         project_id: str,
         spec_id: str | None = None,
-        from_phase: str | None = None,
         *,
         _ignore_active_run_id: str | None = None,
     ) -> dict[str, Any]:
@@ -1760,7 +1821,6 @@ class CodegenService:
             user_id,
             project_id,
             spec_id=spec_id,
-            from_phase=from_phase,
             get_active_generation=self.get_active_generation,
             _ignore_active_run_id=_ignore_active_run_id,
         )

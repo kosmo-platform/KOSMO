@@ -1143,6 +1143,7 @@ export function streamCodegenEvents(
   projectId: string,
   body: {
     spec_id?: string | null;
+    mode?: "auto" | "generate" | "regenerate";
     level?: string;
     retention?: string;
     sync_github?: boolean;
@@ -1278,16 +1279,54 @@ export async function cancelCodeGen(
   );
 }
 
-/** POST /codegen/projects/:id/reset — reinicia el estado de generación y workspace */
-export async function resetCodegen(
+export interface PendingChangedSpecRef {
+  id: string;
+  name: string;
+}
+
+export type SpecEligibilityRole =
+  | "implemented_superseded"
+  | "active_frontier"
+  | "next_pending"
+  | "locked_future";
+
+export interface SpecCodegenEligibility {
+  spec_id: string;
+  spec_name: string;
+  role: SpecEligibilityRole;
+  is_implemented: boolean;
+  can_generate: boolean;
+  can_regenerate: boolean;
+  has_own_doc_changes: boolean;
+  has_compiled_snapshot: boolean;
+  pending_changed_specs: PendingChangedSpecRef[];
+  blocked_reason: string | null;
+  blocked_message: string | null;
+  frontier_spec_id: string | null;
+  frontier_spec_name: string | null;
+}
+
+export interface ProjectCodegenEligibility {
+  project_id: string;
+  strict_spec_order: boolean;
+  lock_mode: "blocking" | "read-only" | "free";
+  project_locked: boolean;
+  running_spec_id: string | null;
+  active_frontier_spec_id: string | null;
+  active_frontier_spec_name: string | null;
+  first_pending_spec_id: string | null;
+  has_pending_frontier_changes: boolean;
+  pending_changed_spec_ids: string[];
+  specs: Record<string, SpecCodegenEligibility>;
+}
+
+/** GET /codegen/projects/:id/eligibility — SSOT de autoridad frontera y cambios pendientes */
+export async function getProjectCodegenEligibility(
   token: string,
   projectId: string,
-  specId?: string | null,
-  fromPhase?: string | null,
-): Promise<{ status: string; message: string }> {
-  return apiClient.post<{ status: string; message: string }>(
-    `/codegen/projects/${projectId}/reset`,
-    { spec_id: specId ?? null, from_phase: fromPhase ?? null },
+): Promise<ProjectCodegenEligibility> {
+  return apiClient.get<ProjectCodegenEligibility>(
+    `/codegen/projects/${projectId}/eligibility`,
     token,
   );
 }

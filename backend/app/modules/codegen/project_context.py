@@ -268,6 +268,7 @@ def build_project_context_from_docs(
     workspace: Path | None = None,
     *,
     max_chars: int = MAX_TOTAL_CHARS,
+    include_current_spec_on_regeneration: bool = False,
 ) -> str:
     """Construye contexto de integración desde documentos de proyecto."""
     from app.modules.codegen.contracts import ArchitectureContract
@@ -278,7 +279,8 @@ def build_project_context_from_docs(
     implemented = implemented_spec_ids or set()
     previous = [
         spec for spec in spec_list
-        if str(spec.get("id")) in implemented and str(spec.get("id")) != current_id
+        if str(spec.get("id")) in implemented
+        and (include_current_spec_on_regeneration or str(spec.get("id")) != current_id)
     ]
 
     # Priorizar dependencias directas de la spec actual, luego el módulo base y specs más recientes.
@@ -338,7 +340,7 @@ def build_project_context(
     *,
     max_chars: int = MAX_TOTAL_CHARS,
 ) -> str:
-    """Construye contexto de integración para una spec nueva."""
+    """Construye contexto de integración para una spec nueva o en regeneración."""
     return build_project_context_from_docs(
         task.documents,
         task.specs,
@@ -346,4 +348,5 @@ def build_project_context(
         task.spec_id,
         workspace,
         max_chars=max_chars,
+        include_current_spec_on_regeneration=bool(getattr(task, "is_regeneration", False)),
     )
