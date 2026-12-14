@@ -135,7 +135,7 @@ class CodegenService:
 
         with get_sync_session() as session:
             project = session.get(Project, project_uuid)
-            if not project or project.deleted_at is not None or project.owner_id != user_uuid:
+            if not project or project.owner_id != user_uuid:
                 raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
             project_name = project.name or "Proyecto"
             content_language = project.content_language if project.content_language in ("es", "en") else "es"

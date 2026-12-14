@@ -24,7 +24,6 @@ class PublicationContractTests(unittest.TestCase):
         session = MagicMock()
         session.get.return_value = MagicMock(
             owner_id=uuid.UUID(owner),
-            deleted_at=None,
             name="Demo",
             github_repo_name="owner/demo",
             github_branch="main",

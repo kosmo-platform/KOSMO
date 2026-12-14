@@ -61,7 +61,7 @@ class ProjectService:
         with get_sync_session() as session:
             projects = (
                 session.query(Project)
-                .filter(Project.owner_id == user_uuid, Project.deleted_at.is_(None))
+                .filter(Project.owner_id == user_uuid)
                 .order_by(Project.updated_at.desc())
                 .all()
             )
@@ -98,7 +98,6 @@ class ProjectService:
                 .filter(
                     Project.id == project_uuid,
                     Project.owner_id == user_uuid,
-                    Project.deleted_at.is_(None),
                 )
                 .first()
             )
@@ -120,7 +119,6 @@ class ProjectService:
                 session.query(Project)
                 .filter(
                     Project.owner_id == user_uuid,
-                    Project.deleted_at.is_(None),
                     func.lower(func.trim(Project.name)) == name_clean.lower(),
                 )
                 .first()
@@ -163,7 +161,6 @@ class ProjectService:
             project = session.query(Project).filter(
                 Project.id == project_uuid,
                 Project.owner_id == user_uuid,
-                Project.deleted_at.is_(None),
             ).first()
             if not project:
                 raise http_error("project_not_found", status_code=404)
@@ -193,7 +190,6 @@ class ProjectService:
                         session.query(Project)
                         .filter(
                             Project.owner_id == user_uuid,
-                            Project.deleted_at.is_(None),
                             Project.id != project_uuid,
                             func.lower(func.trim(Project.name)) == new_name.lower(),
                         )
@@ -238,8 +234,7 @@ class ProjectService:
 
             from app.modules.projects.translation_lock import assert_translation_idle
             assert_translation_idle(project_id)
-            project.deleted_at = datetime.now(UTC)
-            project.status = "archived"
+            session.delete(project)
             session.flush()
 
         self._cleanup_after_delete(project_id, current_user)

@@ -15,7 +15,7 @@ backend/app/modules/auth/
 ├── AGENTS.md             # Esta guía técnica
 ├── __init__.py
 ├── dependencies.py       # Dependencia get_current_user y CurrentUser dataclass
-├── models.py             # Modelos ORM: User (credenciales locales) y Profile (metadatos)
+├── models.py             # Modelo ORM único User (`public.users`: credenciales y perfil)
 ├── router.py             # Endpoints FastAPI: /register, /login, /refresh, /logout, /me
 ├── schemas.py            # Esquemas Pydantic: RegisterRequest, LoginRequest, AuthSessionResponse, etc.
 ├── service.py            # AuthService: orquesta la lógica delegando en el proveedor activo
@@ -31,7 +31,7 @@ sequenceDiagram
     participant C as "Cliente / SPA"
     participant R as "auth/router.py"
     participant P as "LocalAuthProvider"
-    participant DB as "users + profiles"
+    participant DB as "public.users"
     C->>R: "POST /login"
     R->>P: "valida bcrypt"
     P->>DB: "lee User (is_active, token_version)"
@@ -67,14 +67,14 @@ class BaseAuthProvider(ABC):
 
 - **`User` (`public.users`):**
   - `id`: UUID (Primary Key).
-  - `email`: Text, Unique, Indexed.
-  - `hashed_password`: Text, Nullable (permite futuras integraciones OAuth o usuarios migrados).
-  - `role`: Text, Restringido por check constraint a `'user'` o `'admin'`.
+  - `email`: Text, Unique (`lower(trim(email))`).
+  - `hashed_password`: Text, Non-Null (hash Bcrypt).
+  - `display_name`: Text, Non-Null (`''` por defecto).
+  - `avatar_url`: Text, Nullable.
+  - `role`: Text, restringido por check constraint a `'user'` o `'admin'`.
   - `is_active`: Boolean, Default True.
   - `token_version`: Integer, Default 0; invalida access/refresh tokens al rotar sesión.
   - `created_at` / `updated_at`: Timestamps con zona horaria UTC.
-- **`Profile` (`public.profiles`):**
-  - Contiene los datos públicos del usuario: `id` (coincide con `User.id`), `display_name`, `avatar_url`, `role`.
 
 ---
 

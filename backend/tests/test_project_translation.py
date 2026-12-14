@@ -362,11 +362,23 @@ def stored_project():
         pytest.skip("Requires disposable KOSMO_TEST_DATABASE_URL")
     from app.db.session import get_sync_session
     from app.modules.agents.models import ChatMessage
+    from app.modules.auth.models import User
     from app.modules.projects.models import Document, Project, Spec
     from app.modules.quality_gates.models import AnalysisReport, Checklist, ClarifySession
 
     owner = SimpleNamespace(id=str(uuid.uuid4()), access_token="fake-session")
     with get_sync_session() as session:
+        session.add(
+            User(
+                id=uuid.UUID(owner.id),
+                email=f"trans-{owner.id[:8]}@kosmo.local",
+                hashed_password="x",
+                display_name="Translator Owner",
+                role="user",
+                is_active=True,
+            )
+        )
+        session.flush()
         project = Project(owner_id=uuid.UUID(owner.id), name="Test", content_language="es")
         session.add(project)
         session.flush()
@@ -424,6 +436,7 @@ def stored_project():
     finally:
         with get_sync_session() as session:
             session.execute(delete(Project).where(Project.id == uuid.UUID(pid)))
+            session.execute(delete(User).where(User.id == uuid.UUID(owner.id)))
 
 
 def test_parallel_translation_is_atomic_preserves_technical_identity_and_invalidates_old_reviews(

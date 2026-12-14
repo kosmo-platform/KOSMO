@@ -11,6 +11,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 import app.db.models  # noqa: F401
+from app.modules.auth.models import User
 from app.modules.projects import language, service
 from app.modules.projects.models import Document
 from app.modules.projects.schemas import ProjectCreateRequest, ProjectUpdateRequest
@@ -29,9 +30,15 @@ def project_store(monkeypatch):
 
         @contextmanager
         def session_scope():
-            with Session(connection, expire_on_commit=False) as session:
-                yield session
-                session.flush()
+            with Session(
+                connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+            ) as session:
+                try:
+                    yield session
+                    session.commit()
+                except Exception:
+                    session.rollback()
+                    raise
 
         monkeypatch.setattr(service, "get_sync_session", session_scope)
         monkeypatch.setattr(language, "get_sync_session", session_scope)
@@ -45,6 +52,17 @@ def project_store(monkeypatch):
 def test_language_roundtrip_and_change_only_affects_generation_preference(project_store):
     projects, sessions = project_store
     owner = SimpleNamespace(id=str(uuid.uuid4()))
+    with sessions() as session:
+        session.add(
+            User(
+                id=uuid.UUID(owner.id),
+                email=f"lang-{owner.id[:8]}@kosmo.local",
+                hashed_password="x",
+                display_name="Owner",
+                role="user",
+                is_active=True,
+            )
+        )
     project = projects.create_project(
         ProjectCreateRequest(name="Inventory", content_language="en"), owner
     )
@@ -75,9 +93,21 @@ def test_language_roundtrip_and_change_only_affects_generation_preference(projec
 
 
 def test_other_owner_cannot_change_project_language(project_store):
-    projects, _ = project_store
+    projects, sessions = project_store
     owner = SimpleNamespace(id=str(uuid.uuid4()))
     other = SimpleNamespace(id=str(uuid.uuid4()))
+    with sessions() as session:
+        for actor in (owner, other):
+            session.add(
+                User(
+                    id=uuid.UUID(actor.id),
+                    email=f"lang-{actor.id[:8]}@kosmo.local",
+                    hashed_password="x",
+                    display_name="Actor",
+                    role="user",
+                    is_active=True,
+                )
+            )
     project = projects.create_project(
         ProjectCreateRequest(name="Private inventory", content_language="en"), owner
     )

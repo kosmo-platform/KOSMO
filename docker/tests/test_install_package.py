@@ -63,11 +63,11 @@ class InstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             archive = self.package("v2.3.4", Path(tmp))
             with zipfile.ZipFile(archive) as bundle:
-                expected = {f"kosmo/{file}" for file in FILES} | {"kosmo/VERSION", "kosmo/postgres/init-auth.sql"}
+                expected = {f"kosmo/{file}" for file in FILES} | {"kosmo/VERSION", "kosmo/postgres/init.sql"}
                 self.assertEqual(set(bundle.namelist()), expected)
                 self.assertEqual(bundle.read("kosmo/VERSION"), b"v2.3.4\n")
                 self.assertNotIn(b"\r", bundle.read("kosmo/kosmo.sh"))
-                self.assertEqual(bundle.read("kosmo/postgres/init-auth.sql"), (ROOT / "docker/postgres/init-auth.sql").read_bytes().replace(b"\r\n", b"\n"))
+                self.assertEqual(bundle.read("kosmo/postgres/init.sql"), (ROOT / "docker/postgres/init.sql").read_bytes().replace(b"\r\n", b"\n"))
             self.assertIn(hashlib.sha256(archive.read_bytes()).hexdigest(), archive.with_suffix(".zip.sha256").read_text())
 
     def test_copied_template_is_rejected_before_docker_pull(self):

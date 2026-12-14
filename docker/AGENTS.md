@@ -2,7 +2,7 @@
 
 ## Responsabilidad
 
-Este directorio documenta y alberga los recursos de infraestructura, scripts de inicialización (`postgres/init-auth.sql`, `tests/`) y orquestación multi-contenedor para KOSMO mediante **Docker Compose**.
+Este directorio documenta y alberga los recursos de infraestructura, scripts de inicialización (`postgres/init.sql`, `tests/`) y orquestación multi-contenedor para KOSMO mediante **Docker Compose**.
 
 ---
 
@@ -27,7 +27,7 @@ flowchart TB
 
 | Servicio | Archivo Compose | Imagen Base / Build | Puerto Anfitrión | Propósito |
 |---|---|---|---|---|
-| **`db`** | ambos | `postgres:16-alpine` | `5432:5432` dev (`kosmo_db`) / sin puerto en install | PostgreSQL con `pgcrypto`, `auth` bootstrap y datos persistentes. |
+| **`db`** | ambos | `postgres:16-alpine` | `5432:5432` dev (`kosmo_db`) / sin puerto en install | PostgreSQL nativo con extensión `pgcrypto` y datos persistentes. |
 | **`codegen-daemon`** | ambos | `docker:29-dind` | sin puerto host | Daemon Docker dedicado (privilegiado) que expone solo `/run/docker.sock` a backend/init. |
 | **`codegen-init`** | `install/compose.yaml` | `docker:29-cli` | — | Precarga/verifica la imagen `kosmo-codegen-runner` contra el daemon dedicado. |
 | **`codegen-runner`** | `docker-compose.yml` | `backend/app/modules/codegen/runner` | — (perfiles `codegen`, `runner`) | Construye la imagen `kosmo-codegen-runner:latest` (~2.06 GB, `playwright-core` + `chromium-headless-shell` sin `build-essential`). |
@@ -54,7 +54,7 @@ flowchart TB
 ## Secuencia de Arranque del Backend (`backend/entrypoint.sh`)
 
 1. **Espera Activa de PostgreSQL:** reintenta conexión `psycopg` hasta 30 veces (1s/intento, timeout 3s).
-2. **Bootstrap SQL y Migraciones Alembic:** ejecuta `python scripts/apply_migrations.py` y después `alembic upgrade head` (head actual: **`20261120_0001`**).
+2. **Migraciones Alembic:** ejecuta `alembic upgrade head` (head actual: **`20261214_0002`**).
 3. **Lanzamiento de Servidor:** inicia Uvicorn en `0.0.0.0:8000` (con `--reload` si `UVICORN_RELOAD=true`).
 
 ---

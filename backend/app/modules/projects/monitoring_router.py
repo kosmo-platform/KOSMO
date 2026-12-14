@@ -548,7 +548,6 @@ def get_workspace_monitoring_metrics(
             .where(
                 TokenUsageLog.user_id == user_id,
                 Project.owner_id == user_id,
-                Project.deleted_at.is_(None),
                 TokenUsageLog.created_at >= window_start,
             )
             .order_by(desc(TokenUsageLog.created_at))

@@ -14,7 +14,7 @@ from sqlalchemy import (
     ForeignKey,
     Text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -40,7 +40,9 @@ class Deployment(Base):
     web_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     api_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     slug: Mapped[str | None] = mapped_column(Text, nullable=True)
-    render_blueprint: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
+    render_blueprint: Mapped[dict[str, str] | None] = mapped_column(
+        JSONB().with_variant(JSON(), "sqlite"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )

@@ -28,7 +28,7 @@ def package_install(version: str, output: Path, *, registry: str, github_client_
         .replace(b"__GITHUB_CLIENT_ID__", github_client_id.encode("ascii"))
     )
     contents["VERSION"] = f"{version}\n".encode()
-    contents["postgres/init-auth.sql"] = (ROOT / "docker/postgres/init-auth.sql").read_bytes()
+    contents["postgres/init.sql"] = (ROOT / "docker/postgres/init.sql").read_bytes()
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
         for name, data in sorted(contents.items()):
             if name.endswith((".sh", ".py", ".yaml", ".md", ".sql")):

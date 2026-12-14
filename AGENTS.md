@@ -7,7 +7,7 @@ KOSMO es una plataforma web para la construcción de software guiada por especif
 ```mermaid
 flowchart LR
     FE["Frontend (React + TanStack Router)"] -->|"REST / SSE"| BE["Backend FastAPI"]
-    BE -->|"SQLAlchemy 2.0 + Alembic (head 20261120_0001)"| DB["PostgreSQL 16"]
+    BE -->|"SQLAlchemy 2.0 + Alembic (head 20261214_0002)"| DB["PostgreSQL 16"]
     BE -->|"LangGraph / 1-Turn"| LLM["Proveedores IA (OpenAI, Anthropic, Google, DeepSeek)"]
     BE -->|"ContainerStrategy (DinD / Docker)"| CG["OpenCode Persistente + Sandbox BD (SQLite default / PostgresSandbox) + SandboxVerifier"]
     BE -->|"Git + Device Flow"| GH["GitHub -> Render"]
@@ -34,11 +34,11 @@ KOSMO/
 │   └── AGENTS.md                 # Topología de contenedores, redes, volúmenes y entrypoints
 ├── backend/
 │   ├── AGENTS.md                 # Arquitectura FastAPI, capas y pruebas
-│   ├── alembic.ini / alembic/    # Control de esquema (head actual: 20261120_0001)
+│   ├── alembic.ini / alembic/    # Control de esquema (head actual: 20261214_0002)
 │   ├── framework-*-kit/          # Prompts y esquemas de asistentes SDD, diseño y quality gates
 │   ├── app/
 │   │   ├── core/                 # Config Pydantic, crypto BYOK, limiter, workspace, catálogo de modelos
-│   │   ├── db/AGENTS.md          # SQLAlchemy 2.0 ORM (16 modelos), sesiones y Alembic
+│   │   ├── db/AGENTS.md          # SQLAlchemy 2.0 ORM (15 modelos), sesiones y Alembic
 │   │   └── modules/
 │   │       ├── auth/AGENTS.md    # Autenticación local PostgreSQL, JWT HS256 y refresh rotativo
 │   │       ├── api_keys/         # Cifrado PBKDF2HMAC y pruebas/sync de claves LLM
@@ -58,7 +58,7 @@ KOSMO/
 
 1. **Consulta contextual:** Lee siempre el `AGENTS.md` del subdirectorio correspondiente antes de modificar o crear código.
 2. **Rebanada vertical:** Cualquier nueva funcionalidad de negocio suele involucrar contratos FastAPI (esquemas Pydantic), servicios de dominio, persistencia SQLAlchemy/Alembic y componentes de interfaz en frontend. Mantén la coherencia entre capas.
-3. **Esquema y migraciones:** Toda evolución de la base de datos se declara en los modelos SQLAlchemy y se versiona con Alembic (`alembic revision --autogenerate` + `alembic upgrade head`, head `20261120_0001`). En una base de datos vacía, debe ejecutarse antes `docker/postgres/init-auth.sql` y `python scripts/apply_migrations.py` porque Alembic parte alterando tablas del bootstrap SQL (`backend/migrations/`).
+3. **Esquema y migraciones:** Toda evolución de la base de datos se declara en los modelos SQLAlchemy y se versiona con Alembic (`alembic revision --autogenerate` + `alembic upgrade head`, head `20261214_0002`). En una base de datos vacía basta `docker/postgres/init.sql` (extensión `pgcrypto`) seguido directamente por `alembic upgrade head`.
 4. **Seguridad y Secretos:** Nunca expongas claves privadas, contraseñas, secretos JWT ni variables sensibles en código, documentación o logs. Usa siempre variables de entorno.
 5. **No tocar archivos generados:** No edites archivos autogenerados o cachés: `frontend/src/routeTree.gen.ts`, `.tanstack/`, `.vite/`, `__pycache__/`, `node_modules/`, `.venv/` ni `generated_projects/`.
 
@@ -96,8 +96,7 @@ Requiere PostgreSQL 16 en `localhost:5432` y ejecutar antes `python prepare.py`.
 # Terminal 1: Backend (en Windows activar .\.venv\Scripts\Activate.ps1)
 cd backend
 source .venv/bin/activate
-psql "$DATABASE_URL_SYNC" -f ../docker/postgres/init-auth.sql   # solo BD nueva
-python scripts/apply_migrations.py
+psql "$DATABASE_URL_SYNC" -f ../docker/postgres/init.sql   # solo BD nueva (pgcrypto)
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 
@@ -122,8 +121,8 @@ KOSMO opera con una arquitectura autónoma y soberana:
 
 La plataforma KOSMO opera con un modelo de defensa en profundidad diseñado para garantizar la integridad multi-inquilino sobre PostgreSQL:
 
-1. **Paridad de Seguridad y Prevención de IDOR (Insecure Direct Object Reference):**
-   - *Amenaza:* Debido a que las conexiones directas de base de datos vía SQLAlchemy omiten las políticas de Row Level Security (RLS) en conexiones de aplicación, un usuario malicioso podría intentar consultar o modificar proyectos, documentos, artefactos o sesiones de chat ajenas especificando el UUID de otro usuario.
+1. **Aislamiento Multi-Inquilino y Prevención de IDOR (Insecure Direct Object Reference):**
+   - *Amenaza:* Un usuario malicioso podría intentar consultar o modificar proyectos, documentos, artefactos o sesiones de chat ajenas especificando el UUID de otro usuario en una petición HTTP.
    - *Prevención e Implementación:* El perímetro de seguridad primario reside en la capa de aplicación de FastAPI mediante el guard centralizado `get_authorized_project` y la función `assert_project_owner` en `app.modules.projects.guards`. Todos los endpoints subordinados a un proyecto (documentos, especificaciones, monitoreo, ejecuciones de codegen, Quality Gates, chat y flujos SSE) inyectan esta dependencia de forma obligatoria. Si un usuario intenta acceder a un proyecto que no le pertenece, se retorna un error `HTTP 404 Not Found` para evitar la enumeración de recursos.
 
 2. **Cifrado de Secretos con Aislamiento Criptográfico por Inquilino (BYOK):**

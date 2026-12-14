@@ -83,7 +83,10 @@ def _read_credentials(user_id: str) -> tuple[dict[str, str], str, str]:
         keys = decrypt_keys(api_key_record.encrypted_keys if api_key_record else "", user_id=user_id)
 
         configs_db = session.execute(
-            select(AgentConfig).where(AgentConfig.user_id == user_uuid)
+            select(AgentConfig).where(
+                AgentConfig.user_id == user_uuid,
+                AgentConfig.project_id.is_(None),
+            )
         ).scalars().all()
         configs = [
             {"slot_key": config_row.slot_key, "provider": config_row.provider, "model": config_row.model}

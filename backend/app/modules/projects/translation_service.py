@@ -278,6 +278,7 @@ def invalidate_pending_reviews(session, project_id):
                 "status": "discarded",
                 "invalidated_by": "translation",
             }
+            message.proposal_status = "discarded"
     for review in session.scalars(
         select(ClarifySession).where(
             ClarifySession.project_id == project_id, ClarifySession.doc_key.in_(keys)

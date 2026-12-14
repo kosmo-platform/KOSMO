@@ -132,7 +132,7 @@ def update_project_github_config(
     """Link/unlink a GitHub repository to a project, validating it against the GitHub API."""
     with get_sync_session() as session:
         db_project = session.get(Project, project.id)
-        if not db_project or db_project.deleted_at is not None:
+        if not db_project:
             raise http_error("project_not_found", status_code=404)
 
         current_repo = db_project.github_repo_name

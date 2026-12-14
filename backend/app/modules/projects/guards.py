@@ -18,7 +18,7 @@ from app.modules.projects.models import Project
 
 
 def assert_project_owner(project_id: str, user_id: str, session: Session | None = None) -> Project:
-    """Verifies that project_id exists, is not deleted, and is strictly owned by user_id.
+    """Verifies that project_id exists and is strictly owned by user_id.
 
     Raises HTTP 404 uniformly if the project does not exist OR belongs to another user
     (preventing project ID enumeration / discovery attacks).
@@ -31,7 +31,7 @@ def assert_project_owner(project_id: str, user_id: str, session: Session | None 
 
     def _query(db_session: Session) -> Project:
         project = db_session.get(Project, project_uuid)
-        if not project or project.deleted_at is not None or project.owner_id != user_uuid:
+        if not project or project.owner_id != user_uuid:
             raise http_error("project_not_found", status_code=404)
         return project
 

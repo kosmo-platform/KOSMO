@@ -68,7 +68,7 @@ class DeploymentService:
             user_uuid = uuid.UUID(user_id) if user_id else None
             with get_sync_session() as session:
                 project = session.get(Project, project_uuid)
-                if not project or project.deleted_at is not None:
+                if not project:
                     raise DeploymentError("project_not_found", "Proyecto no encontrado")
                 if user_uuid is not None and project.owner_id != user_uuid:
                     raise DeploymentError("project_not_found", "Proyecto no encontrado")

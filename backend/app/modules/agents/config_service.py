@@ -143,7 +143,10 @@ class AgentConfigService:
         default_model_id = default_model_for(provider)
         if not default_model_id:
             return
-        user_configs_query = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
+        user_configs_query = select(AgentConfig).where(
+            AgentConfig.user_id == user_uuid,
+            AgentConfig.project_id.is_(None),
+        )
         existing_agent_configs = {
             config_entry.slot_key: config_entry
             for config_entry in session.execute(user_configs_query).scalars().all()
@@ -223,7 +226,7 @@ class AgentConfigService:
 
         for row in rows:
             slot_key = row.slot_key
-            if slot_key.startswith("project_") or slot_key not in merged:
+            if getattr(row, "project_id", None) is not None or slot_key not in merged:
                 continue
             if row.provider and row.provider in LLM_PROVIDERS:
                 merged[slot_key]["provider"] = row.provider
@@ -251,19 +254,22 @@ class AgentConfigService:
             session
         ):
             return []
-        prefix = f"project_{project_id}."
+        project_uuid = uuid.UUID(str(project_id))
         if rows is None:
-            stmt = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
+            stmt = select(AgentConfig).where(
+                AgentConfig.user_id == user_uuid,
+                (AgentConfig.project_id.is_(None)) | (AgentConfig.project_id == project_uuid),
+            )
             rows = list(session.execute(stmt).scalars().all())
         existing_project_slots = {
-            row.slot_key for row in rows if row.slot_key.startswith(prefix)
+            row.slot_key for row in rows if row.project_id == project_uuid
         }
         keys = ApiKeysService.read_user_keys_in_session(session, str(user_uuid))
         global_cfg = cls._build_global_defaults(rows, keys)
         pending_entries = [
-            (f"{prefix}{slot}", cfg)
+            (slot, cfg)
             for slot, cfg in global_cfg.items()
-            if slot != "translator" and f"{prefix}{slot}" not in existing_project_slots and cfg.get("provider")
+            if slot != "translator" and slot not in existing_project_slots and cfg.get("provider")
         ]
         if not pending_entries:
             return []
@@ -275,6 +281,7 @@ class AgentConfigService:
                 for slot_key, cfg in pending_entries:
                     new_cfg = AgentConfig(
                         user_id=user_uuid,
+                        project_id=project_uuid,
                         slot_key=slot_key,
                         provider=cfg["provider"],
                         model=cfg.get("model") or "",
@@ -289,7 +296,7 @@ class AgentConfigService:
                 session.execute(
                     select(AgentConfig).where(
                         AgentConfig.user_id == user_uuid,
-                        AgentConfig.slot_key.startswith(prefix),
+                        AgentConfig.project_id == project_uuid,
                     )
                 ).scalars().all()
             )
@@ -299,56 +306,63 @@ class AgentConfigService:
         from app.modules.api_keys.service import ApiKeysService
 
         user_uuid = uuid.UUID(user_id)
+        project_uuid: uuid.UUID | None = None
+        if project_id:
+            try:
+                project_uuid = uuid.UUID(project_id)
+            except ValueError:
+                project_uuid = None
+
         local_overrides: list[AgentConfig] = []
         with get_sync_session() as session:
-            stmt = select(AgentConfig).where(AgentConfig.user_id == user_uuid)
+            if project_uuid is not None:
+                stmt = select(AgentConfig).where(
+                    AgentConfig.user_id == user_uuid,
+                    (AgentConfig.project_id.is_(None)) | (AgentConfig.project_id == project_uuid),
+                )
+            else:
+                stmt = select(AgentConfig).where(
+                    AgentConfig.user_id == user_uuid,
+                    AgentConfig.project_id.is_(None),
+                )
             rows = list(session.execute(stmt).scalars().all())
             keys = ApiKeysService.read_user_keys_in_session(session, user_id)
             merged = self._build_global_defaults(rows, keys)
-            if project_id:
-                prefix = f"project_{project_id}."
-                local_overrides = [row for row in rows if row.slot_key.startswith(prefix)]
+            if project_uuid is not None:
+                local_overrides = [row for row in rows if row.project_id == project_uuid]
                 existing_non_translator_slots = {
-                    row.slot_key for row in local_overrides if not row.slot_key.endswith(".translator")
+                    row.slot_key for row in local_overrides if row.slot_key != "translator"
                 }
                 has_missing_snapshot = any(
                     slot_name != "translator"
                     and slot_defaults.get("provider")
-                    and f"{prefix}{slot_name}" not in existing_non_translator_slots
+                    and slot_name not in existing_non_translator_slots
                     for slot_name, slot_defaults in merged.items()
                 )
-                if has_missing_snapshot:
-                    # Lazily snapshot missing project slots when project exists in DB.
-                    try:
-                        project_uuid = uuid.UUID(project_id)
-                    except ValueError:
-                        project_uuid = None
-                    if project_uuid and inspect(session.connection()).has_table("projects"):
-                        from app.modules.projects.models import Project
+                if has_missing_snapshot and inspect(session.connection()).has_table("projects"):
+                    from app.modules.projects.models import Project
 
-                        exists = (
-                            session.query(Project.id)
-                            .filter(
-                                Project.id == project_uuid,
-                                Project.owner_id == user_uuid,
-                                Project.deleted_at.is_(None),
-                            )
-                            .first()
-                            is not None
+                    exists = (
+                        session.query(Project.id)
+                        .filter(
+                            Project.id == project_uuid,
+                            Project.owner_id == user_uuid,
                         )
-                        if exists:
-                            snap_rows = self.snapshot_project_configs_in_session(
-                                session, user_uuid, project_id, rows
-                            )
-                            by_slot = {row.slot_key: row for row in local_overrides}
-                            for snap_row in snap_rows:
-                                by_slot[snap_row.slot_key] = snap_row
-                            local_overrides = list(by_slot.values())
+                        .first()
+                        is not None
+                    )
+                    if exists:
+                        snap_rows = self.snapshot_project_configs_in_session(
+                            session, user_uuid, project_id, rows
+                        )
+                        by_slot = {row.slot_key: row for row in local_overrides}
+                        for snap_row in snap_rows:
+                            by_slot[snap_row.slot_key] = snap_row
+                        local_overrides = list(by_slot.values())
 
         if project_id:
-            project_override_prefix = f"project_{project_id}."
             for row in local_overrides:
-                base_slot_key = row.slot_key.replace(project_override_prefix, "")
+                base_slot_key = row.slot_key
                 if base_slot_key in merged and row.provider and row.provider in LLM_PROVIDERS:
                     merged[base_slot_key]["provider"] = row.provider
                     default_slot_model = (
@@ -370,9 +384,24 @@ class AgentConfigService:
         slot_key: str,
         provider: str,
         model: str,
+        project_id: str | None = None,
     ) -> dict:
         user_uuid = uuid.UUID(user_id)
-        base_slot = slot_key.rsplit(".", 1)[-1]
+        project_uuid: uuid.UUID | None = None
+        clean_slot_key = slot_key
+        if slot_key.startswith("project_") and "." in slot_key:
+            raw_project_id, clean_slot_key = slot_key[len("project_"):].split(".", 1)
+            try:
+                project_uuid = uuid.UUID(raw_project_id)
+            except ValueError as exc:
+                raise HTTPException(404, detail="project_not_found") from exc
+        elif project_id:
+            try:
+                project_uuid = uuid.UUID(project_id)
+            except ValueError as exc:
+                raise HTTPException(404, detail="project_not_found") from exc
+
+        base_slot = clean_slot_key.rsplit(".", 1)[-1]
         provider = (provider or "").strip()
         model = (model or "").strip()
 
@@ -394,7 +423,8 @@ class AgentConfigService:
         with get_sync_session() as session:
             stmt = select(AgentConfig).where(
                 AgentConfig.user_id == user_uuid,
-                AgentConfig.slot_key == slot_key,
+                AgentConfig.project_id == project_uuid if project_uuid is not None else AgentConfig.project_id.is_(None),
+                AgentConfig.slot_key == clean_slot_key,
             )
             cfg = session.execute(stmt).scalar_one_or_none()
             if cfg:
@@ -404,7 +434,8 @@ class AgentConfigService:
             else:
                 cfg = AgentConfig(
                     user_id=user_uuid,
-                    slot_key=slot_key,
+                    project_id=project_uuid,
+                    slot_key=clean_slot_key,
                     provider=provider,
                     model=model,
                     system_prompt="",

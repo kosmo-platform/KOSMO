@@ -241,7 +241,6 @@ class RenderAutomation:
         with get_sync_session() as session:
             project = session.scalar(select(Project).where(
                 Project.id == uuid.UUID(project_id), Project.owner_id == uuid.UUID(self.user_id),
-                Project.deleted_at.is_(None),
             ).with_for_update())
             if project is None:
                 raise RenderError("project_not_found", 404)

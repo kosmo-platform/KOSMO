@@ -24,6 +24,9 @@ def save_chat_message_to_db(
         user_uuid = uuid.UUID(user_id)
         spec_uuid = uuid.UUID(spec_id) if spec_id else None
         normalized_doc_key = "brief" if doc_key in ("brief", "discovery", "") else doc_key
+        proposal_status = str(proposal_json.get("status") or "pending") if proposal_json else None
+        if proposal_status not in ("pending", "applied", "discarded"):
+            proposal_status = "pending" if proposal_json else None
         with get_sync_session() as session:
             chat_record = ChatMessage(
                 project_id=project_uuid,
@@ -34,6 +37,7 @@ def save_chat_message_to_db(
                 agent_name=agent_name,
                 message_text=message_text,
                 proposal_json=proposal_json,
+                proposal_status=proposal_status,
             )
             session.add(chat_record)
             session.flush()
@@ -47,6 +51,7 @@ def save_chat_message_to_db(
                 "agent_name": chat_record.agent_name,
                 "message_text": chat_record.message_text,
                 "proposal_json": chat_record.proposal_json,
+                "proposal_status": chat_record.proposal_status,
                 "created_at": str(chat_record.created_at),
             }
     except Exception as error:
@@ -90,6 +95,7 @@ def get_chat_history_from_db(
                     "agent_name": message_row.agent_name,
                     "message_text": message_row.message_text,
                     "proposal_json": message_row.proposal_json,
+                    "proposal_status": message_row.proposal_status,
                     "created_at": str(message_row.created_at),
                 }
                 for message_row in rows
@@ -121,13 +127,19 @@ def update_chat_message_proposal_status(
                 if project_uuid and message_record.project_id != project_uuid:
                     return None
                 proposal_data = dict(message_record.proposal_json or {})
-                current_status = str(proposal_data.get("status") or "pending")
+                current_status = str(
+                    getattr(message_record, "proposal_status", None)
+                    or proposal_data.get("status")
+                    or "pending"
+                )
                 if current_status in ("applied", "discarded") and status != current_status:
                     raise ProposalStatusConflictError(
                         f"Proposal already {current_status}; cannot transition to {status!r}"
                     )
                 proposal_data["status"] = status
                 message_record.proposal_json = proposal_data
+                if hasattr(message_record, "proposal_status"):
+                    message_record.proposal_status = status
                 session.flush()
                 return {
                     "id": str(message_record.id),
@@ -139,6 +151,7 @@ def update_chat_message_proposal_status(
                     "agent_name": message_record.agent_name,
                     "message_text": message_record.message_text,
                     "proposal_json": message_record.proposal_json,
+                    "proposal_status": getattr(message_record, "proposal_status", status),
                     "created_at": str(message_record.created_at),
                 }
     except ProposalStatusConflictError:

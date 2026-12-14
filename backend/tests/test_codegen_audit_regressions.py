@@ -271,7 +271,7 @@ def test_expired_cancel_scopes_only_matching_spec(tmp_path: Path) -> None:
     user_id = str(uuid.uuid4())
     project_id = str(uuid.uuid4())
     spec_id = str(uuid.uuid4())
-    mock_project = MagicMock(id=uuid.UUID(project_id), owner_id=uuid.UUID(user_id), deleted_at=None)
+    mock_project = MagicMock(id=uuid.UUID(project_id), owner_id=uuid.UUID(user_id))
 
     app.dependency_overrides[get_current_user] = lambda: CurrentUser(
         id=user_id, email="u@example.com", access_token="token"
@@ -307,7 +307,7 @@ def test_code_document_readable_via_get_but_blocked_on_put_and_hidden_tech_req()
     user_id = str(uuid.uuid4())
     project_id = str(uuid.uuid4())
     spec_id = str(uuid.uuid4())
-    mock_project = MagicMock(id=uuid.UUID(project_id), owner_id=uuid.UUID(user_id), deleted_at=None)
+    mock_project = MagicMock(id=uuid.UUID(project_id), owner_id=uuid.UUID(user_id))
 
     fake_session = MagicMock()
     fake_session.execute.return_value.first.return_value = (
@@ -605,7 +605,6 @@ def test_build_task_defer_planning_executes_in_pipeline(tmp_path: Path) -> None:
     session = MagicMock()
     session.get.return_value = MagicMock(
         owner_id=uuid.UUID(user_id),
-        deleted_at=None,
         name="TutoriasYa",
         github_repo_name=None,
         github_branch="main",

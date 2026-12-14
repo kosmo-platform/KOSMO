@@ -5,7 +5,7 @@ FastAPI service for KOSMO (Spec-Driven Development platform). Requires **Python 
 ```mermaid
 flowchart LR
     API["FastAPI Routers (app/main.py)"] --> MODS["Domain Services (auth, projects, agents, quality_gates, codegen, deployments, github, api_keys)"]
-    MODS --> DB["SQLAlchemy 2.0 ORM (asyncpg + psycopg) + Alembic (20261120_0001)"]
+    MODS --> DB["SQLAlchemy 2.0 ORM (asyncpg + psycopg) + Alembic (20261214_0002)"]
     MODS --> CG["OpenCode Container + Sandbox BD (SqliteSandbox default / PostgresSandbox dual) + SandboxVerifier"]
 ```
 
@@ -22,8 +22,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-psql "$env:DATABASE_URL_SYNC" -f ..\docker\postgres\init-auth.sql   # fresh DB only
-python scripts/apply_migrations.py
+psql "$env:DATABASE_URL_SYNC" -f ..\docker\postgres\init.sql   # fresh DB only (pgcrypto)
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
@@ -35,8 +34,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-psql "$DATABASE_URL_SYNC" -f ../docker/postgres/init-auth.sql   # fresh DB only
-python scripts/apply_migrations.py
+psql "$DATABASE_URL_SYNC" -f ../docker/postgres/init.sql   # fresh DB only (pgcrypto)
 alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
@@ -45,10 +43,9 @@ uvicorn app.main:app --reload --port 8000
 
 - Point `DATABASE_URL` (`postgresql+asyncpg://...`) and `DATABASE_URL_SYNC` (`postgresql://...`) in `backend/.env` to PostgreSQL.
 - Migrations run **sequentially** (matching `entrypoint.sh`):
-  1. `docker/postgres/init-auth.sql` on a fresh database (creates `auth` schema, roles, and `pgcrypto`).
-  2. `python scripts/apply_migrations.py` (historical SQL bootstrap in `backend/migrations/`).
-  3. `alembic upgrade head` (versioned schema evolution in `backend/alembic/versions/`, current head `20261120_0001`).
-- Alternatively for disposable local dev schemas only, `python scripts/init_db.py` creates tables directly via ORM metadata (incompatible with later `apply_migrations.py` on the same DB).
+  1. `docker/postgres/init.sql` on a fresh database (enables `pgcrypto`).
+  2. `alembic upgrade head` (full schema creation and versioned evolution in `backend/alembic/versions/`, current head `20261214_0002`).
+- Alternatively for disposable local dev schemas only, `python scripts/init_db.py` creates tables directly via ORM metadata (use Alembic instead for upgradeable databases).
 
 ## Codegen & Quality Checks
 

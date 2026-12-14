@@ -368,7 +368,7 @@ def find_persisted_spec_id_for_generation(user_id: str, project_id: str, run_id:
         return None
     with get_sync_session() as session:
         project = session.get(Project, project_uuid)
-        if not project or project.deleted_at is not None or project.owner_id != user_uuid:
+        if not project or project.owner_id != user_uuid:
             return None
         persisted_code_doc_rows = session.execute(
             select(Document.spec_id, Document.content).where(
@@ -413,7 +413,7 @@ def reset_project_code(
 
     with get_sync_session() as session:
         project = session.get(Project, project_uuid)
-        if not project or project.deleted_at is not None or project.owner_id != user_uuid:
+        if not project or project.owner_id != user_uuid:
             raise CodegenError("project_not_found", "Proyecto no encontrado", 404)
 
         delete_docs_stmt = delete(Document).where(

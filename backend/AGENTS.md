@@ -20,11 +20,11 @@ backend/
 ├── alembic/                      # Entorno y revisiones versionadas de la base de datos
 │   ├── env.py                    # Runner de migraciones conectado a Base.metadata
 │   ├── script.py.mako            # Plantilla para generación de scripts de migración
-│   └── versions/                 # Revisiones secuenciales (20260914_0302_cf06e128b2e6_baseline_schema.py ... 20261120_0001_ensure_provider_models.py)
+│   └── versions/                 # Revisiones secuenciales (20260914_0302_cf06e128b2e6_baseline_schema.py ... 20261214_0002_normalize_postgres_schema_and_fks.py)
 ├── app/
 │   ├── main.py                   # Fábrica de aplicación FastAPI, configuración CORS, warm-up de pricing y montaje de rutas
 │   ├── core/                     # Config, crypto, errors, limiter, workspace, catálogo dinámico de modelos (`catalog/`) y tarifas (`pricing/`)
-│   ├── db/                       # Base declarativa, sesiones síncronas SQLAlchemy (`get_sync_session()`) y registro central de 16 modelos ORM
+│   ├── db/                       # Base declarativa, sesiones síncronas SQLAlchemy (`get_sync_session()`) y registro central de 15 modelos ORM
 │   └── modules/                  # Rebanadas verticales de negocio (Package-by-Feature):
 │       ├── auth/                 # Identidad, perfiles de usuario y hashing de credenciales
 │       ├── projects/             # Proyectos, specs, DAG, traducción multi-idioma y documentos
@@ -35,10 +35,9 @@ backend/
 │       ├── api_keys/             # Bóveda cifrada (Fernet + PBKDF2HMAC) de claves API por usuario
 │       └── github/               # Integración OAuth Device Flow y operaciones Git nativas
 ├── framework-*-kit/              # Prompts y esquemas de asistentes SDD, diseño y quality gates
-├── migrations/                   # Bootstrap SQL histórico (ejecutar vía scripts/apply_migrations.py antes de Alembic)
-├── scripts/                      # init_db.py y apply_migrations.py
+├── scripts/                      # init_db.py
 ├── Dockerfile                    # Imagen multi-stage basada en Python 3.12-slim (target api liviano sin gcc/libpq-dev/Node/Bun/OpenCode; target local opcional)
-├── entrypoint.sh                 # Inicializador en contenedor (espera DB + apply_migrations.py + alembic upgrade + uvicorn)
+├── entrypoint.sh                 # Inicializador en contenedor (espera DB + alembic upgrade + uvicorn)
 ├── pyproject.toml                # Configuración de herramientas (Python >=3.11, Ruff, Pytest) y uv.lock
 ├── README.md                     # Guía de arranque local del backend
 ├── requirements.txt              # Dependencias del proyecto fijadas
@@ -82,7 +81,7 @@ PYTHONPATH=. pytest tests/ -k "agent or propagation or static_gates" -v
 # Lint del backend (incluye migraciones)
 ruff check app tests alembic
 
-# Migraciones (en BD nueva ejecutar antes init-auth.sql + python scripts/apply_migrations.py)
+# Migraciones (en BD nueva ejecutar antes docker/postgres/init.sql para pgcrypto)
 alembic current
 alembic upgrade head
 alembic revision --autogenerate -m "descripcion_cambio"

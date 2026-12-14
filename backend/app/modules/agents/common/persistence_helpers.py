@@ -3,7 +3,6 @@ import re
 import sys
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
 import json_repair
@@ -65,7 +64,7 @@ def read_project_info(project_id: str) -> ProjectMetadata:
         project_uuid = uuid.UUID(project_id)
         with get_sync_session() as session:
             project = session.get(Project, project_uuid)
-            if project and not isinstance(getattr(project, "deleted_at", None), datetime):
+            if project:
                 return ProjectMetadata(
                     id=str(project.id),
                     name=project.name or "Nuevo Proyecto",

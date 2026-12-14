@@ -8,7 +8,7 @@ from sqlalchemy import JSON, create_engine
 from sqlalchemy.orm import Session
 
 import app.db.models  # noqa: F401
-from app.modules.projects.models import Project, Spec
+from app.db.base import Base
 from app.modules.projects.schemas import (
     ProjectCreateRequest,
     ProjectUpdateRequest,
@@ -20,11 +20,14 @@ from app.modules.projects.service import ProjectService
 def isolated_store(monkeypatch, tmp_path):
     # This behavior test must never read or mutate an installed KOSMO database.
     # Adapt PostgreSQL-only values solely within this SQLite fixture.
-    for column in (Project.__table__.c.tags, Spec.__table__.c.localized_names):
-        monkeypatch.setattr(column, "type", column.type.with_variant(JSON(), "sqlite"))
+    for table in Base.metadata.tables.values():
+        for col in table.columns:
+            if type(col.type).__name__ in ("ARRAY", "JSONB") and "sqlite" not in getattr(
+                col.type, "_variant_mapping", {}
+            ):
+                monkeypatch.setattr(col, "type", col.type.with_variant(JSON(), "sqlite"))
     engine = create_engine("sqlite://")
-    Project.__table__.create(engine)
-    Spec.__table__.create(engine)
+    Base.metadata.create_all(engine)
 
     @contextlib.contextmanager
     def sessions():

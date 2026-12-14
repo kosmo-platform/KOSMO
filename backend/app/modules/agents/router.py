@@ -317,16 +317,23 @@ def save_config(
     slot_key: str,
     request: Request,
     body: AgentConfigRequest,
+    project_id: str | None = None,
     current_user: CurrentUser = Depends(get_current_user),
 ):
-    if slot_key.startswith("project_"):
-        project_id = slot_key[len("project_"):].split(".", 1)[0]
-        assert_project_owner(project_id, current_user.id)
+    resolved_project_id = project_id
+    if resolved_project_id:
+        assert_project_owner(resolved_project_id, current_user.id)
+    elif slot_key.startswith("project_"):
+        if "." not in slot_key:
+            assert_project_owner("", current_user.id)
+        resolved_project_id = slot_key[len("project_"):].split(".", 1)[0]
+        assert_project_owner(resolved_project_id, current_user.id)
     return AgentConfigService().save(
         current_user.id,
         slot_key,
         body.provider,
         body.model,
+        project_id=resolved_project_id,
     )
 
 

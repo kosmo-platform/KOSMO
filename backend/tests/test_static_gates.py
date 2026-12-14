@@ -945,7 +945,7 @@ class CodegenAuditRegressionsTests(unittest.TestCase):
 
             fake_session = MagicMock()
             fake_session.get.return_value = MagicMock(
-                deleted_at=None, owner_id=__import__("uuid").UUID(task.user_id)
+                owner_id=__import__("uuid").UUID(task.user_id)
             )
             fake_cm = MagicMock()
             fake_cm.__enter__.return_value = fake_session

@@ -6,13 +6,13 @@ from datetime import UTC, datetime, timedelta
 
 import bcrypt
 import jwt
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.config import settings
 from app.core.errors import http_error
 from app.db.session import get_sync_session
 from app.modules.auth.dependencies import CurrentUser
-from app.modules.auth.models import Profile, User
+from app.modules.auth.models import User
 from app.modules.auth.providers.base import BaseAuthProvider
 from app.modules.auth.schemas import (
     AuthSessionResponse,
@@ -36,7 +36,7 @@ class LocalAuthProvider(BaseAuthProvider):
         try:
             with get_sync_session() as session:
                 existing_user = session.execute(
-                    select(User).where(User.email == email)
+                    select(User).where(func.lower(func.trim(User.email)) == email)
                 ).scalar_one_or_none()
 
                 if existing_user:
@@ -45,47 +45,21 @@ class LocalAuthProvider(BaseAuthProvider):
                         status_code=400,
                     )
 
-                existing_profile = session.execute(
-                    select(Profile).where(Profile.email == email)
-                ).scalar_one_or_none()
-
                 hashed_password = bcrypt.hashpw(
                     payload.password.encode("utf-8"), bcrypt.gensalt()
                 ).decode("utf-8")
 
-                if existing_profile:
-                    # User profile exists from previous sessions: adopt ID to preserve their projects
-                    user_id = existing_profile.id
-                    user = User(
-                        id=user_id,
-                        email=email,
-                        hashed_password=hashed_password,
-                        role=existing_profile.role or "user",
-                        is_active=True,
-                    )
-                    session.add(user)
-                    if payload.display_name.strip():
-                        existing_profile.display_name = payload.display_name.strip()
-                    profile = existing_profile
-                else:
-                    user_id = uuid.uuid4()
-                    user = User(
-                        id=user_id,
-                        email=email,
-                        hashed_password=hashed_password,
-                        role="user",
-                        is_active=True,
-                    )
-                    session.add(user)
-
-                    profile = Profile(
-                        id=user_id,
-                        email=email,
-                        display_name=payload.display_name.strip() or email.split("@")[0],
-                        role="user",
-                    )
-                    session.add(profile)
-
+                user_id = uuid.uuid4()
+                display_name = payload.display_name.strip() or email.split("@")[0]
+                user = User(
+                    id=user_id,
+                    email=email,
+                    hashed_password=hashed_password,
+                    display_name=display_name,
+                    role="user",
+                    is_active=True,
+                )
+                session.add(user)
                 session.flush()
 
                 access_token, expires_in = self._generate_access_token(user_id, email, user.role, user.token_version)
@@ -96,11 +70,11 @@ class LocalAuthProvider(BaseAuthProvider):
                     refresh_token=refresh_token,
                     expires_in=expires_in,
                     user=ProfileResponse(
-                        id=str(profile.id),
-                        email=profile.email,
-                        display_name=profile.display_name,
-                        avatar_url=profile.avatar_url,
-                        role=profile.role,
+                        id=str(user.id),
+                        email=user.email,
+                        display_name=user.display_name,
+                        avatar_url=user.avatar_url,
+                        role=user.role,
                     ),
                 )
         except Exception as exc:
@@ -118,7 +92,7 @@ class LocalAuthProvider(BaseAuthProvider):
         email = payload.email.lower().strip()
         with get_sync_session() as session:
             user = session.execute(
-                select(User).where(User.email == email)
+                select(User).where(func.lower(func.trim(User.email)) == email)
             ).scalar_one_or_none()
 
             if not user or not user.hashed_password:
@@ -130,17 +104,6 @@ class LocalAuthProvider(BaseAuthProvider):
             if not user.is_active:
                 raise http_error("account_deactivated", status_code=403)
 
-            profile = session.get(Profile, user.id)
-            if not profile:
-                profile = Profile(
-                    id=user.id,
-                    email=user.email,
-                    display_name=user.email.split("@")[0],
-                    role=user.role,
-                )
-                session.add(profile)
-                session.flush()
-
             access_token, expires_in = self._generate_access_token(user.id, user.email, user.role, user.token_version)
             refresh_token = self._generate_refresh_token(user.id, user.email, user.token_version)
 
@@ -149,11 +112,11 @@ class LocalAuthProvider(BaseAuthProvider):
                 refresh_token=refresh_token,
                 expires_in=expires_in,
                 user=ProfileResponse(
-                    id=str(profile.id),
-                    email=profile.email,
-                    display_name=profile.display_name,
-                    avatar_url=profile.avatar_url,
-                    role=profile.role,
+                    id=str(user.id),
+                    email=user.email,
+                    display_name=user.display_name or user.email.split("@")[0],
+                    avatar_url=user.avatar_url,
+                    role=user.role,
                 ),
             )
 
@@ -208,17 +171,6 @@ class LocalAuthProvider(BaseAuthProvider):
                 if int(payload.get("ver", 0)) != int(user.token_version or 0):
                     raise http_error("Refresh token revocado.", status_code=401)
 
-                profile = session.get(Profile, user_uuid)
-                if not profile:
-                    profile = Profile(
-                        id=user.id,
-                        email=user.email,
-                        display_name=user.email.split("@")[0],
-                        role=user.role,
-                    )
-                    session.add(profile)
-                    session.flush()
-
                 user.token_version += 1
                 session.flush()
                 new_access_token, expires_in = self._generate_access_token(
@@ -233,11 +185,11 @@ class LocalAuthProvider(BaseAuthProvider):
                     refresh_token=new_refresh_token,
                     expires_in=expires_in,
                     user=ProfileResponse(
-                        id=str(profile.id),
-                        email=profile.email,
-                        display_name=profile.display_name,
-                        avatar_url=profile.avatar_url,
-                        role=profile.role,
+                        id=str(user.id),
+                        email=user.email,
+                        display_name=user.display_name or user.email.split("@")[0],
+                        avatar_url=user.avatar_url,
+                        role=user.role,
                     ),
                 )
         except jwt.PyJWTError as exc:

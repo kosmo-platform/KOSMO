@@ -14,16 +14,20 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
     Text,
+    UniqueConstraint,
     column,
+    func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
-from app.db.base import Base
+from app.db.base import Base, TrimText
 
 # Keep historical phase keys valid for already saved projects.
 # HIDDEN_DOCUMENT_KEYS: ocultos por completo (no se leen, no se escriben manualmente, no se traducen).
@@ -37,6 +41,7 @@ DOCUMENT_KEYS = (
     "design_research", "design_review", "steering", "tasks", "code",
     "technical_requirements",
 )
+GATE_AND_CHAT_DOCUMENT_KEYS = (*DOCUMENT_KEYS, "discovery")
 
 if TYPE_CHECKING:
     from app.modules.agents.models import ChatMessage, TokenUsageLog
@@ -76,7 +81,9 @@ class Project(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     name: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str] = mapped_column(Text, default="")
     content_language: Mapped[str] = mapped_column(Text, default="es", server_default="es", nullable=False)
@@ -94,14 +101,13 @@ class Project(Base):
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
     )
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # 1:N Relaciones dentro del módulo
     specs: Mapped[list[Spec]] = relationship(
         "Spec", back_populates="project", cascade="all, delete-orphan", order_by="Spec.position"
     )
     documents: Mapped[list[Document]] = relationship(
-        "Document", back_populates="project", cascade="all, delete-orphan"
+        "Document", back_populates="project", cascade="all, delete-orphan", overlaps="documents"
     )
 
     # Relaciones inter-módulo
@@ -127,7 +133,8 @@ class Project(Base):
     __table_args__ = (
         CheckConstraint("content_language IN ('es', 'en')", name="projects_content_language_check"),
         CheckConstraint("status IN ('active', 'paused', 'archived')", name="projects_status_check"),
-        Index("projects_owner_active_idx", "owner_id", "updated_at", postgresql_where="deleted_at IS NULL"),
+        Index("ix_projects_owner_updated_at", "owner_id", "updated_at"),
+        Index("uq_projects_owner_name", "owner_id", func.lower(TrimText(column("name"))), unique=True),
     )
 
 
@@ -158,7 +165,7 @@ class Spec(Base):
     # Relaciones
     project: Mapped[Project] = relationship("Project", back_populates="specs")
     documents: Mapped[list[Document]] = relationship(
-        "Document", back_populates="spec", cascade="all, delete-orphan"
+        "Document", back_populates="spec", cascade="all, delete-orphan", overlaps="documents"
     )
 
     # Dependencias relacionales N:M
@@ -186,6 +193,7 @@ class Spec(Base):
         return value
 
     __table_args__ = (
+        UniqueConstraint("id", "project_id", name="uq_specs_id_project"),
         Index("specs_project_position_idx", "project_id", "position"),
     )
 
@@ -199,13 +207,10 @@ class Document(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
-    spec_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("specs.id", ondelete="CASCADE"), nullable=True
-    )
+    spec_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     doc_key: Mapped[str] = mapped_column(Text, nullable=False)
     content: Mapped[str] = mapped_column(Text, default="")
     generated: Mapped[bool] = mapped_column(Boolean, default=False)
-    tokens_used: Mapped[int] = mapped_column(BigInteger, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
@@ -216,12 +221,18 @@ class Document(Base):
     )
 
     # Relaciones
-    project: Mapped[Project] = relationship("Project", back_populates="documents")
-    spec: Mapped[Spec | None] = relationship("Spec", back_populates="documents")
+    project: Mapped[Project] = relationship("Project", back_populates="documents", overlaps="documents")
+    spec: Mapped[Spec | None] = relationship("Spec", back_populates="documents", overlaps="documents,project")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["spec_id", "project_id"],
+            ["specs.id", "specs.project_id"],
+            name="fk_documents_spec_project_specs",
+            ondelete="CASCADE",
+        ),
         CheckConstraint(column("doc_key").in_(DOCUMENT_KEYS), name="documents_doc_key_check"),
         Index("documents_project_dockey_idx", "project_id", "doc_key"),
-        Index("idx_documents_project_root_unique", "project_id", "doc_key", unique=True, postgresql_where="spec_id IS NULL"),
-        Index("idx_documents_project_spec_unique", "project_id", "spec_id", "doc_key", unique=True, postgresql_where="spec_id IS NOT NULL"),
+        Index("idx_documents_project_root_unique", "project_id", "doc_key", unique=True, postgresql_where="spec_id IS NULL", sqlite_where=text("spec_id IS NULL")),
+        Index("idx_documents_project_spec_unique", "project_id", "spec_id", "doc_key", unique=True, postgresql_where="spec_id IS NOT NULL", sqlite_where=text("spec_id IS NOT NULL")),
     )

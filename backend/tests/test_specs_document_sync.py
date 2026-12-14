@@ -77,6 +77,19 @@ def store(monkeypatch):
 
         owner = SimpleNamespace(id=str(uuid.uuid4()), access_token="test")
         with sessions() as session:
+            from app.modules.auth.models import User
+
+            session.add(
+                User(
+                    id=uuid.UUID(owner.id),
+                    email=f"sync-{owner.id[:8]}@kosmo.local",
+                    hashed_password="x",
+                    display_name="Specs Owner",
+                    role="user",
+                    is_active=True,
+                )
+            )
+            session.flush()
             project = Project(
                 owner_id=uuid.UUID(owner.id), name="Gestión de inventario", content_language="en"
             )

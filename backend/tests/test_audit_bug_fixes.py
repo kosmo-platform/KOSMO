@@ -52,7 +52,9 @@ from app.modules.quality_gates.utils import clean_integrated_document
 def audit_db(monkeypatch):
     for model_cls in (Project, Spec, Document, Deployment, ClarifySession, AnalysisReport, Checklist):
         for col in model_cls.__table__.columns:
-            if type(col.type).__name__ in ("ARRAY", "JSONB"):
+            if type(col.type).__name__ in ("ARRAY", "JSONB") and "sqlite" not in getattr(
+                col.type, "_variant_mapping", {}
+            ):
                 monkeypatch.setattr(col, "type", col.type.with_variant(JSON(), "sqlite"))
     engine = create_engine("sqlite:///:memory:", future=True)
     ApiKey.__table__.create(engine)
@@ -160,7 +162,8 @@ def test_config_service_partial_snapshot_and_integrity_error_recovery(audit_db, 
         db.add(
             AgentConfig(
                 user_id=user_uuid,
-                slot_key=f"project_{proj_id}.discovery.creator",
+                project_id=proj_uuid,
+                slot_key="discovery.creator",
                 provider="deepseek",
                 model="deepseek-chat",
                 system_prompt="",

@@ -11,14 +11,18 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Text,
+    column,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+from app.modules.projects.models import GATE_AND_CHAT_DOCUMENT_KEYS
 
 if TYPE_CHECKING:
     from app.modules.projects.models import Project
@@ -33,9 +37,7 @@ class Checklist(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
-    spec_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("specs.id", ondelete="CASCADE"), nullable=True
-    )
+    spec_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     doc_key: Mapped[str] = mapped_column(Text, nullable=False)
     focus: Mapped[str] = mapped_column(Text, default="general")
     items: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
@@ -51,6 +53,13 @@ class Checklist(Base):
     project: Mapped[Project] = relationship("Project", back_populates="checklists")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["spec_id", "project_id"],
+            ["specs.id", "specs.project_id"],
+            name="fk_checklists_spec_project_specs",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(column("doc_key").in_(GATE_AND_CHAT_DOCUMENT_KEYS), name="ck_checklists_doc_key"),
         Index("idx_checklists_lookup", "project_id", "doc_key", "spec_id", "updated_at"),
     )
 
@@ -64,9 +73,7 @@ class AnalysisReport(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
-    spec_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("specs.id", ondelete="CASCADE"), nullable=True
-    )
+    spec_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     doc_key: Mapped[str] = mapped_column(Text, nullable=False)
     findings: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     metrics: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
@@ -83,6 +90,13 @@ class AnalysisReport(Base):
     project: Mapped[Project] = relationship("Project", back_populates="analysis_reports")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["spec_id", "project_id"],
+            ["specs.id", "specs.project_id"],
+            name="fk_analysis_reports_spec_project_specs",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(column("doc_key").in_(GATE_AND_CHAT_DOCUMENT_KEYS), name="ck_analysis_reports_doc_key"),
         Index("idx_analysis_reports_lookup", "project_id", "doc_key", "spec_id", "created_at"),
     )
 
@@ -96,9 +110,7 @@ class ClarifySession(Base):
     project_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
     )
-    spec_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("specs.id", ondelete="CASCADE"), nullable=True
-    )
+    spec_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     doc_key: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(Text, default="active")
     questions_asked: Mapped[int] = mapped_column(Integer, default=0)
@@ -118,11 +130,18 @@ class ClarifySession(Base):
     project: Mapped[Project] = relationship("Project", back_populates="clarify_sessions")
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["spec_id", "project_id"],
+            ["specs.id", "specs.project_id"],
+            name="fk_clarify_sessions_spec_project_specs",
+            ondelete="CASCADE",
+        ),
         CheckConstraint(
             "status IN ('active', 'completed', 'cancelled')",
             name="clarify_sessions_status_check",
         ),
+        CheckConstraint(column("doc_key").in_(GATE_AND_CHAT_DOCUMENT_KEYS), name="ck_clarify_sessions_doc_key"),
         Index("idx_clarify_sessions_lookup", "project_id", "doc_key", "spec_id", "status", "updated_at"),
-        Index("idx_clarify_sessions_single_active_root", "project_id", "doc_key", unique=True, postgresql_where="spec_id IS NULL AND status = 'active'"),
-        Index("idx_clarify_sessions_single_active_spec", "project_id", "spec_id", "doc_key", unique=True, postgresql_where="spec_id IS NOT NULL AND status = 'active'"),
+        Index("idx_clarify_sessions_single_active_root", "project_id", "doc_key", unique=True, postgresql_where="spec_id IS NULL AND status = 'active'", sqlite_where=text("spec_id IS NULL AND status = 'active'")),
+        Index("idx_clarify_sessions_single_active_spec", "project_id", "spec_id", "doc_key", unique=True, postgresql_where="spec_id IS NOT NULL AND status = 'active'", sqlite_where=text("spec_id IS NOT NULL AND status = 'active'")),
     )

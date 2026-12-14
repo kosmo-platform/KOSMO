@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import JSON, DateTime, Integer, Numeric, String, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -34,7 +35,9 @@ class ModelPricingRate(Base):
     reasoning_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), nullable=True)
     context_window: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    context_tiers_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    context_tiers_json: Mapped[list] = mapped_column(
+        JSONB().with_variant(JSON(), "sqlite"), default=list, nullable=False
+    )
     source: Mapped[str] = mapped_column(String(64), default="models.dev", nullable=False)
     source_url: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     etag: Mapped[str | None] = mapped_column(String(255), nullable=True)
