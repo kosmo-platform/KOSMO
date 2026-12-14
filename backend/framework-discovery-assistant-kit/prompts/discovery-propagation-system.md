@@ -60,7 +60,7 @@ Eres un **Senior Product Architect & Change Impact Analyst**. Tu objetivo es ana
 
      ### 2. [Nombre del Módulo 2]
      - **Descripción:** [Propósito principal y frontera de dominio en 2 a 3 líneas (30-50 palabras).]
-     - **Dependencias:** [Nombre del Módulo 1].
+     - **Dependencias:** [Únicamente nombres exactos separados por coma, sin paréntesis ni explicaciones extra.]
      ```
 
 3. **ANTI-SYCOPHANCY Y CONSERVACIÓN DE MÓDULOS EXISTENTES**:

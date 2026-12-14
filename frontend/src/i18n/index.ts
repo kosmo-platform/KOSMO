@@ -9,16 +9,20 @@ const resources = {
   es: { translation: es },
 };
 
-const savedLanguage =
-  typeof window !== "undefined" ? localStorage.getItem("kosmo_lang") || "es" : "es";
-
 i18n.use(initReactI18next).init({
   resources,
-  lng: savedLanguage,
+  // Idioma inicial determinista para coincidir entre SSR e hidratación; el idioma guardado se aplica al montar.
+  lng: "es",
   fallbackLng: "en",
   interpolation: {
     escapeValue: false,
   },
 });
+
+if (typeof document !== "undefined") {
+  i18n.on("languageChanged", (lng) => {
+    document.documentElement.lang = lng === "en" ? "en" : "es";
+  });
+}
 
 export default i18n;

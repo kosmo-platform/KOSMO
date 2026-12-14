@@ -604,9 +604,12 @@
     "applyingDescription": "Updating the document with the agent proposal...",
     "progress": "Progress",
     "continueToDocument": "Continue to document",
+    "closeAndReview": "Close and review",
     "saving": "Saving changes...",
     "errorTitle": "The proposal was not fully applied",
-    "errorDescription": "Review the documents marked with an error and try again."
+    "errorDescription": "Review the documents marked with an error and try again.",
+    "atomicErrorTitle": "Could not apply proposal",
+    "atomicErrorDescription": "No documents were modified; your proposal remains pending."
   },
   "git": {
     "commitPlaceholder": "chore: sync project specifications",

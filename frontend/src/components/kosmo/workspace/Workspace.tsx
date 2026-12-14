@@ -231,11 +231,15 @@ export function Workspace({
     steps: ApplyStepItem[];
     progress: number;
     isFinished: boolean;
+    errorMessage?: string | null;
+    isAtomicRollback?: boolean;
   }>({
     isOpen: false,
     steps: [],
     progress: 0,
     isFinished: false,
+    errorMessage: null,
+    isAtomicRollback: false,
   });
 
   const handleApplyProposal = async (prop: ProposalData | string) => {
@@ -287,6 +291,8 @@ export function Workspace({
       steps: initialSteps,
       progress: 25,
       isFinished: false,
+      errorMessage: null,
+      isAtomicRollback: false,
     });
 
     const primaryChanged =
@@ -346,7 +352,10 @@ export function Workspace({
       toast.error(errMsg);
       setApplyingModalState((prev) => ({
         ...prev,
+        progress: 0,
         isFinished: true,
+        errorMessage: errMsg,
+        isAtomicRollback: true,
         steps: prev.steps.map((s) => ({ ...s, status: "error" })),
       }));
       return;
@@ -1757,6 +1766,8 @@ export function Workspace({
         steps={applyingModalState.steps}
         progress={applyingModalState.progress}
         isFinished={applyingModalState.isFinished}
+        errorMessage={applyingModalState.errorMessage}
+        isAtomicRollback={applyingModalState.isAtomicRollback}
         onClose={() => setApplyingModalState((prev) => ({ ...prev, isOpen: false }))}
       />
 

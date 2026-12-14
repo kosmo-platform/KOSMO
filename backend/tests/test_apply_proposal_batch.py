@@ -198,3 +198,51 @@ def test_apply_batch_rejects_already_discarded_proposal_without_partial_writes(b
     assert res.status_code == 409
     with Session(engine) as s:
         assert s.scalar(select(Document.content).where(Document.spec_id == spec1_id)) == "# Overview Auth original"
+
+
+def test_apply_batch_tolerates_parenthetical_dependency_notes_but_rejects_unknown(batch_client):
+    client, engine, pid, _spec1_id, spec2_id, msg_id = batch_client
+    specs_with_notes = (
+        "# Especificaciones del Producto\n\n## Módulos Identificados\n\n"
+        "### 1. Autenticación\n"
+        "- **Descripción:** Acceso y perfil.\n"
+        "- **Dependencias:** Ninguna (módulo base).\n\n"
+        "### 2. Catálogo\n"
+        "- **Descripción:** Gestión de apuntes.\n"
+        "- **Dependencias:** Autenticación (consume el contrato de registro de eventos)."
+    )
+    ok_res = client.post(
+        f"/api/v1/projects/{pid}/documents/apply-batch",
+        json={
+            "message_id": str(msg_id),
+            "items": [
+                {"doc_key": "specs", "spec_id": None, "content": specs_with_notes},
+                {"doc_key": "requirements", "spec_id": str(spec2_id), "content": "# Reqs Catálogo con notas"},
+            ],
+        },
+    )
+    assert ok_res.status_code == 200, ok_res.text
+
+    # Referencia desconocida aunque lleve paréntesis debe seguir rechazándose con 422 y rollback
+    specs_with_unknown = (
+        "# Especificaciones del Producto\n\n## Módulos Identificados\n\n"
+        "### 1. Autenticación\n"
+        "- **Descripción:** Acceso y perfil.\n"
+        "- **Dependencias:** Ninguna.\n\n"
+        "### 2. Catálogo\n"
+        "- **Descripción:** Gestión de apuntes.\n"
+        "- **Dependencias:** Autenticación, Módulo Inventado (consume algo)."
+    )
+    bad_res = client.post(
+        f"/api/v1/projects/{pid}/documents/apply-batch",
+        json={
+            "items": [
+                {"doc_key": "requirements", "spec_id": str(spec2_id), "content": "# No debe guardarse"},
+                {"doc_key": "specs", "spec_id": None, "content": specs_with_unknown},
+            ],
+        },
+    )
+    assert bad_res.status_code == 422
+    assert bad_res.json()["detail"] == "specs_dependencies_invalid"
+    with Session(engine) as s:
+        assert s.scalar(select(Document.content).where(Document.spec_id == spec2_id)) == "# Reqs Catálogo con notas"

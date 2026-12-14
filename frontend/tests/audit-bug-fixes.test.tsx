@@ -356,3 +356,30 @@ describe("HomeView settings gear affordance", () => {
     expect(typeof HomeView).toBe("function");
   });
 });
+
+describe("ApplyingProposalModal atomic rollback UX", () => {
+  test("renders atomic rollback message, 0% progress, and close-and-review action on error", async () => {
+    const { ApplyingProposalModal } =
+      await import("@/components/kosmo/workspace/ApplyingProposalModal");
+    const html = renderToStaticMarkup(
+      <ApplyingProposalModal
+        isOpen
+        progress={0}
+        isFinished
+        isAtomicRollback
+        errorMessage="Error de dependencias controlado"
+        steps={[
+          { id: "primary", label: "", doc_key: "roadmap", spec_name: null, status: "error" },
+          { id: "specs", label: "", doc_key: "specs", spec_name: null, status: "error" },
+        ]}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(html).toContain(i18n.t("proposalApply.atomicErrorTitle"));
+    expect(html).toContain(i18n.t("proposalApply.atomicErrorDescription"));
+    expect(html).toContain("Error de dependencias controlado");
+    expect(html).toContain("0%");
+    expect(html).toContain(i18n.t("proposalApply.closeAndReview"));
+  });
+});

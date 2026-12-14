@@ -585,9 +585,12 @@
     "applyingDescription": "Actualizando el documento con la propuesta del agente...",
     "progress": "Progreso",
     "continueToDocument": "Continuar al documento",
+    "closeAndReview": "Cerrar y revisar",
     "saving": "Guardando cambios...",
     "errorTitle": "La propuesta no se aplicó por completo",
-    "errorDescription": "Revisa los documentos señalados con un error y vuelve a intentarlo."
+    "errorDescription": "Revisa los documentos señalados con un error y vuelve a intentarlo.",
+    "atomicErrorTitle": "No se pudo aplicar la propuesta",
+    "atomicErrorDescription": "No se modificó ningún documento; la propuesta sigue pendiente."
   },
   "git": {
     "commitPlaceholder": "chore: sincronizar especificaciones del proyecto",

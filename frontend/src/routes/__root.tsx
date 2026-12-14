@@ -119,7 +119,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 function RootShell({ children }: { children: ReactNode }) {
   const { i18n } = useTranslation();
   return (
-    <html lang={i18n.resolvedLanguage === "es" ? "es" : "en"}>
+    <html lang={i18n.resolvedLanguage === "en" ? "en" : "es"} suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
@@ -133,6 +133,18 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const { i18n } = useTranslation();
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("kosmo_lang");
+      if ((saved === "es" || saved === "en") && saved !== i18n.resolvedLanguage) {
+        void i18n.changeLanguage(saved);
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+  }, [i18n]);
 
   return (
     <QueryClientProvider client={queryClient}>

@@ -15,17 +15,27 @@ export function ApplyingProposalModal({
   steps,
   progress,
   isFinished,
+  errorMessage,
+  isAtomicRollback,
   onClose,
 }: {
   isOpen: boolean;
   steps: ApplyStepItem[];
   progress: number;
   isFinished: boolean;
+  errorMessage?: string | null;
+  isAtomicRollback?: boolean;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   if (!isOpen) return null;
-  const hasErrors = steps.some((step) => step.status === "error");
+  const hasErrors = steps.some((step) => step.status === "error") || Boolean(errorMessage);
+  const errorTitleKey = isAtomicRollback
+    ? "proposalApply.atomicErrorTitle"
+    : "proposalApply.errorTitle";
+  const errorDescriptionKey = isAtomicRollback
+    ? "proposalApply.atomicErrorDescription"
+    : "proposalApply.errorDescription";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-slate-950/75 backdrop-blur-md p-4 animate-in fade-in duration-200">
@@ -56,20 +66,23 @@ export function ApplyingProposalModal({
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white tracking-tight">
               {isFinished
-                ? t(hasErrors ? "proposalApply.errorTitle" : "proposalApply.successTitle")
+                ? t(hasErrors ? errorTitleKey : "proposalApply.successTitle")
                 : t("proposalApply.applyingTitle")}
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
               {isFinished
-                ? t(
-                    hasErrors
-                      ? "proposalApply.errorDescription"
-                      : "proposalApply.successDescription",
-                  )
+                ? t(hasErrors ? errorDescriptionKey : "proposalApply.successDescription")
                 : t("proposalApply.applyingDescription")}
             </p>
           </div>
         </div>
+
+        {hasErrors && errorMessage && (
+          <div className="rounded-xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/90 dark:bg-rose-950/40 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <span className="leading-relaxed">{errorMessage}</span>
+          </div>
+        )}
 
         {/* Progress Bar */}
         <div className="space-y-1.5">
@@ -88,7 +101,7 @@ export function ApplyingProposalModal({
                     ? "bg-gradient-to-r from-emerald-500 to-teal-500"
                     : "bg-gradient-to-r from-indigo-500 via-indigo-600 to-violet-600 dark:from-indigo-500 dark:via-indigo-400 dark:to-violet-400"
               }`}
-              style={{ width: `${Math.max(5, progress)}%` }}
+              style={{ width: `${hasErrors ? Math.max(0, progress) : Math.max(5, progress)}%` }}
             />
           </div>
         </div>
@@ -157,7 +170,11 @@ export function ApplyingProposalModal({
               onClick={onClose}
               className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-xs font-semibold shadow-md shadow-indigo-600/25 transition-all cursor-pointer"
             >
-              <span>{t("proposalApply.continueToDocument")}</span>
+              <span>
+                {hasErrors
+                  ? t("proposalApply.closeAndReview")
+                  : t("proposalApply.continueToDocument")}
+              </span>
               <ArrowRight className="h-4 w-4" />
             </button>
           ) : (

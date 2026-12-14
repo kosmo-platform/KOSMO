@@ -143,19 +143,27 @@ def reconcile_specs(
         deps: set[uuid.UUID] = set()
         for entry in entries:
             value = _key(str(entry))
-            if is_empty_dependency_label(value):
+            value_without_notes = _key(re.sub(r"\([^)]*\)", "", value))
+            if is_empty_dependency_label(value) or is_empty_dependency_label(value_without_notes):
                 continue
-            dependency = aliases.get(value) or by_id.get(str(entry))
+            dependency = aliases.get(value) or aliases.get(value_without_notes) or by_id.get(str(entry))
             if dependency:
                 deps.add(dependency.id)
                 continue
             # Markdown uses comma-separated names, which may themselves contain commas.
-            # Match complete known labels first, using word boundaries, longest first.
+            # Match complete known labels first, using word boundaries, longest first,
+            # allowing optional parenthetical explanatory notes attached to a valid match.
             remaining = value
+            matched_in_entry = False
             for label in sorted(aliases, key=len, reverse=True):
-                if re.search(r"(?<!\w)" + re.escape(label) + r"(?!\w)", remaining):
+                pattern = r"(?<!\w)" + re.escape(label) + r"(?!\w)(?:\s*\([^)]*\))*"
+                if re.search(pattern, remaining):
                     deps.add(aliases[label].id)
-                    remaining = re.sub(r"(?<!\w)" + re.escape(label) + r"(?!\w)", "", remaining)
+                    matched_in_entry = True
+                    remaining = re.sub(pattern, "", remaining)
+            if matched_in_entry:
+                # Strip trailing group notes (e.g., "Mod A, Mod B (ambos para eventos)")
+                remaining = re.sub(r"\([^)]*\)", "", remaining)
             if re.sub(r"[\s,;.\[\]()]+|\b(?:and|y)\b", "", remaining):
                 raise HTTPException(422, detail="specs_dependencies_invalid")
         if spec.id in deps or any(dep_id not in processed for dep_id in deps):

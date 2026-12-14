@@ -36,15 +36,9 @@ const Ctx = createContext<AuthCtx>({
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [session, setSession] = useState<Session | null>(() => {
-    const local = readAuthSession();
-    if (local) {
-      hydrate(local.user.id);
-    }
-    return local;
-  });
-  const [loading, setLoading] = useState<boolean>(false);
-  const prevUserIdRef = useRef<string | null>(session?.user?.id ?? null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const prevUserIdRef = useRef<string | null>(null);
   const signingOutRef = useRef(false);
 
   const cleanupSession = useCallback(() => {
