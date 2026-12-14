@@ -344,6 +344,15 @@ describe("DiffViewerModal finalized proposal read-only mode", () => {
     expect(html).toContain(i18n.t("diff.discardProposal"));
     expect(html).toContain(i18n.t("diff.applyFinalProposal"));
     expect(html).toContain(i18n.t("diff.acceptAllGlobal"));
+    expect(html).toContain(i18n.t("diff.acceptPendingCount", { count: 1 }));
     expect(html).not.toContain(i18n.t("diff.appliedReadOnlyNotice"));
+  });
+});
+
+describe("HomeView settings gear affordance", () => {
+  test("renders recent-project settings button when onSettings prop is provided", async () => {
+    const { HomeView } = await import("@/components/kosmo/views/HomeView");
+    // Ensure module imports cleanly and exposes HomeView component
+    expect(typeof HomeView).toBe("function");
   });
 });

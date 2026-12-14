@@ -1,4 +1,4 @@
-import { Briefcase, FileText, Plus, Zap, FolderOpen, Loader2 } from "lucide-react";
+import { Briefcase, FileText, Plus, Zap, FolderOpen, Loader2, Settings } from "lucide-react";
 import { useVisibleProjects } from "@/hooks/use-project";
 
 import { Card, CardHeader, Stat, fmtTokens, timeAgo, StatusBadge } from "@/components/kosmo/common";
@@ -9,10 +9,12 @@ import { useTranslation } from "react-i18next";
 
 export function HomeView({
   onOpenProject,
+  onSettings,
   onNew,
   onOpenWorkspace,
 }: {
   onOpenProject: (id: string) => void;
+  onSettings?: (id: string) => void;
   onNew: () => void;
   onOpenWorkspace: () => void;
 }) {
@@ -92,7 +94,7 @@ export function HomeView({
                 isBlockingMode &&
                 codeGen.runs.some((run) => run.projectId === p.id && run.isGenerating);
               return (
-                <button
+                <div
                   key={p.id}
                   onClick={() => {
                     if (isGeneratingThis) {
@@ -101,15 +103,27 @@ export function HomeView({
                     }
                     onOpenProject(p.id);
                   }}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      if (isGeneratingThis) {
+                        toast.info(t("codegen.projectGeneratingFollowProgress"));
+                        return;
+                      }
+                      onOpenProject(p.id);
+                    }
+                  }}
                   className={`group rounded-lg border p-4 text-left transition ${
                     isGeneratingThis
                       ? "border-amber-400 bg-amber-50/30 ring-1 ring-amber-300 shadow-xs cursor-not-allowed"
-                      : "border-border hover:border-indigo-300 hover:shadow-sm"
+                      : "border-border hover:border-indigo-300 hover:shadow-sm cursor-pointer"
                   }`}
                 >
                   <div className="flex items-start gap-3">
                     <div
-                      className={`grid h-10 w-10 place-items-center rounded-md ${
+                      className={`grid h-10 w-10 shrink-0 place-items-center rounded-md ${
                         isGeneratingThis
                           ? "bg-amber-100 text-amber-600"
                           : "bg-indigo-50 text-indigo-600"
@@ -153,8 +167,29 @@ export function HomeView({
                         <span className="ml-auto">{timeAgo(p.updatedAt)}</span>
                       </div>
                     </div>
+                    {onSettings && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isGeneratingThis) {
+                            toast.info(t("codegen.projectGeneratingFollowProgress"));
+                            return;
+                          }
+                          onSettings(p.id);
+                        }}
+                        disabled={isGeneratingThis}
+                        aria-label={t("sidebar.settings")}
+                        title={t("sidebar.settings")}
+                        className={`grid h-7 w-7 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition ${
+                          isGeneratingThis ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
+                        }`}
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>

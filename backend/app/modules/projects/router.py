@@ -19,6 +19,8 @@ from app.modules.projects.models import (
     Spec,
 )
 from app.modules.projects.schemas import (
+    DocumentBatchApplyRequest,
+    DocumentBatchApplyResponse,
     DocumentUpdateRequest,
     ProjectCreateRequest,
     ProjectGithubConfigResponse,
@@ -193,6 +195,77 @@ def get_document(
         return {"content": None, "generated": False}
 
 
+def _validate_document_write_access(project_id: str, doc_key: str, spec_id: str | None) -> str:
+    """Valida reglas de acceso, solo lectura y bloqueos de codegen antes de persistir."""
+    normalized_key = "brief" if doc_key == "discovery" else doc_key
+    if normalized_key in INTERNAL_DOCUMENT_KEYS:
+        raise http_error("document_not_found", status_code=404)
+    if normalized_key == "steering":
+        raise http_error("steering_read_only", status_code=403)
+    _assert_project_accessible(project_id)
+    _assert_doc_writable(project_id, spec_id)
+    if normalized_key == "specs" and spec_id is None:
+        _assert_specs_writable(project_id)
+    return normalized_key
+
+
+def _upsert_document_in_session(
+    session,
+    project: Project,
+    doc_key: str,
+    spec_id: str | None,
+    raw_content: str,
+) -> bool:
+    """Persiste un documento y sincroniza `specs` dentro de una transacción abierta."""
+    content_to_save = raw_content
+    if doc_key == "brief":
+        from app.modules.agents.service import sanitize_brief_content
+
+        content_to_save = sanitize_brief_content(content_to_save) or content_to_save
+
+    project_uuid = project.id
+    try:
+        spec_uuid = uuid.UUID(str(spec_id)) if spec_id else None
+    except (ValueError, TypeError):
+        raise http_error("spec_not_found", status_code=404) from None
+
+    specs_updated = False
+    if doc_key == "specs" and spec_uuid is None:
+        from app.modules.projects.spec_sync import parse_specs_document, reconcile_specs
+
+        reconcile_specs(session, project, parse_specs_document(content_to_save))
+        specs_updated = True
+    if spec_uuid is not None:
+        spec = session.scalar(select(Spec).where(Spec.id == spec_uuid, Spec.project_id == project_uuid))
+        if spec is None:
+            raise http_error("spec_not_found", status_code=404)
+
+    stmt = select(Document).where(
+        Document.project_id == project_uuid,
+        Document.doc_key == doc_key,
+    )
+    if spec_uuid:
+        stmt = stmt.where(Document.spec_id == spec_uuid)
+    else:
+        stmt = stmt.where(Document.spec_id.is_(None))
+
+    doc = session.execute(stmt).scalar_one_or_none()
+    if doc:
+        doc.content = content_to_save
+        doc.generated = True
+        doc.updated_at = datetime.now(UTC)
+    else:
+        doc = Document(
+            project_id=project_uuid,
+            spec_id=spec_uuid,
+            doc_key=doc_key,
+            content=content_to_save,
+            generated=True,
+        )
+        session.add(doc)
+    return specs_updated
+
+
 @router.put("/{project_id}/documents/{doc_key}")
 @rate_limit("30/minute")
 def update_document(
@@ -204,62 +277,69 @@ def update_document(
     current_user: CurrentUser = Depends(get_current_user),
 ):
     """Upsert a document's content cleanly using SQLAlchemy ORM."""
-    if doc_key in INTERNAL_DOCUMENT_KEYS:
-        raise http_error("document_not_found", status_code=404)
-    if doc_key == "steering":
-        raise http_error("steering_read_only", status_code=403)
-    _assert_project_accessible(project_id)
-    _assert_doc_writable(project_id, payload.spec_id)
-
-    if doc_key == "specs" and payload.spec_id is None:
-        _assert_specs_writable(project_id)
-
-    content_to_save = payload.content
-    if doc_key == "brief":
-        from app.modules.agents.service import sanitize_brief_content
-
-        content_to_save = sanitize_brief_content(content_to_save) or content_to_save
-
-    project_uuid = project.id
-    try:
-        spec_uuid = uuid.UUID(str(payload.spec_id)) if payload.spec_id else None
-    except (ValueError, TypeError):
-        raise http_error("spec_not_found", status_code=404) from None
-
+    normalized_key = _validate_document_write_access(project_id, doc_key, payload.spec_id)
     with get_sync_session() as session:
-        if doc_key == "specs" and spec_uuid is None:
-            from app.modules.projects.spec_sync import parse_specs_document, reconcile_specs
-
-            reconcile_specs(session, project, parse_specs_document(content_to_save))
-        if spec_uuid is not None:
-            spec = session.scalar(select(Spec).where(Spec.id == spec_uuid, Spec.project_id == project_uuid))
-            if spec is None:
-                raise http_error("spec_not_found", status_code=404)
-        stmt = select(Document).where(
-            Document.project_id == project_uuid,
-            Document.doc_key == doc_key,
-        )
-        if spec_uuid:
-            stmt = stmt.where(Document.spec_id == spec_uuid)
-        else:
-            stmt = stmt.where(Document.spec_id.is_(None))
-
-        doc = session.execute(stmt).scalar_one_or_none()
-        if doc:
-            doc.content = content_to_save
-            doc.generated = True
-            doc.updated_at = datetime.now(UTC)
-        else:
-            doc = Document(
-                project_id=project_uuid,
-                spec_id=spec_uuid,
-                doc_key=doc_key,
-                content=content_to_save,
-                generated=True,
-            )
-            session.add(doc)
-
+        _upsert_document_in_session(session, project, normalized_key, payload.spec_id, payload.content)
     return {"status": "success"}
+
+
+def _batch_sort_priority(item: tuple[str, str | None, str]) -> tuple[int, str]:
+    key, spec_id, _ = item
+    if key == "specs" and spec_id is None:
+        return (0, "")
+    if spec_id is None:
+        order = {"brief": 1, "roadmap": 2}.get(key, 3)
+        return (order, key)
+    sub_order = {"overview": 10, "requirements": 11}.get(key, 12)
+    return (sub_order, f"{spec_id}:{key}")
+
+
+@router.post("/{project_id}/documents/apply-batch", response_model=DocumentBatchApplyResponse)
+@rate_limit("30/minute")
+def apply_documents_batch(
+    project_id: str,
+    payload: DocumentBatchApplyRequest,
+    request: Request,
+    project: Project = Depends(get_authorized_project),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """Aplica atómicamente una propuesta multi-documento en una sola transacción SQLAlchemy."""
+    from app.modules.agents.chat.chat_persistence import (
+        ProposalStatusConflictError,
+        apply_chat_message_proposal_status_in_session,
+    )
+
+    deduped: dict[tuple[str, str | None], tuple[str, str | None, str]] = {}
+    for entry in payload.items:
+        norm_key = _validate_document_write_access(project_id, entry.doc_key, entry.spec_id)
+        norm_spec = str(entry.spec_id).strip() if entry.spec_id else None
+        deduped[(norm_key, norm_spec)] = (norm_key, norm_spec, entry.content)
+
+    ordered_items = sorted(deduped.values(), key=_batch_sort_priority)
+    specs_updated = False
+    with get_sync_session() as session:
+        for norm_key, norm_spec, content in ordered_items:
+            if _upsert_document_in_session(session, project, norm_key, norm_spec, content):
+                specs_updated = True
+        if payload.message_id and not payload.message_id.startswith("prop_"):
+            try:
+                apply_chat_message_proposal_status_in_session(
+                    session,
+                    payload.message_id,
+                    "applied",
+                    user_id=str(current_user.id),
+                    project_id=str(project.id),
+                )
+            except ProposalStatusConflictError as exc:
+                raise http_error("proposal_already_finalized", status_code=409) from exc
+            except ValueError:
+                pass
+
+    return DocumentBatchApplyResponse(
+        status="success",
+        applied_count=len(ordered_items),
+        specs_updated=specs_updated,
+    )
 
 
 @router.get("/{project_id}/specs")

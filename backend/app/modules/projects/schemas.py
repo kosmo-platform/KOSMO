@@ -57,6 +57,23 @@ class DocumentUpdateRequest(BaseModel):
     spec_id: str | None = None
 
 
+class DocumentBatchItem(BaseModel):
+    doc_key: str = Field(min_length=1, max_length=64)
+    spec_id: str | None = None
+    content: str = Field(max_length=2_000_000)
+
+
+class DocumentBatchApplyRequest(BaseModel):
+    items: list[DocumentBatchItem] = Field(min_length=1, max_length=100)
+    message_id: str | None = None
+
+
+class DocumentBatchApplyResponse(BaseModel):
+    status: str = "success"
+    applied_count: int
+    specs_updated: bool = False
+
+
 class ProjectGithubConfigResponse(BaseModel):
     repo_name: str | None = None
     branch: str = "main"

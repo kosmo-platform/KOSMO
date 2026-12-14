@@ -592,6 +592,9 @@ function KosmoAppInner({ onSignOut }: { onSignOut: () => void }) {
                 setChatOpen(false);
                 setView({ kind: "workspace", projectId: id, specId: null, doc: "brief" });
               }}
+              onSettings={(id) =>
+                setView({ kind: "project-settings", projectId: id, tab: "General" })
+              }
               onNew={() => setView({ kind: "new-project" })}
               onOpenWorkspace={() => setView({ kind: "my-workspace" })}
             />

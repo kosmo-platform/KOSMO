@@ -1,4 +1,4 @@
-import { persistProjectDocument } from "@/lib/project-documents";
+import { applyProposalDocumentsBatch, type BatchDocumentItem } from "@/lib/project-documents";
 import { getProjectDocumentContent, updateAgentChatMessageStatus } from "@/lib/api/api";
 import { useState, useEffect, useRef } from "react";
 import { specDisplayName } from "@/lib/spec-labels";
@@ -256,14 +256,14 @@ export function Workspace({
           }
         : prop;
 
+    const hiddenInternalDocKeys = new Set(["design", "tasks"]);
     const downstreamValid = (proposalObj.downstream_impacts || []).filter(
       (imp) =>
         imp.impact_level !== "sin_cambio" &&
         imp.proposed_content &&
+        !hiddenInternalDocKeys.has(imp.doc_key) &&
         !(lock.projectLocked && imp.spec_id && !lock.canWriteDoc(imp.spec_id)),
     );
-
-    const totalStepsCount = 1 + downstreamValid.length;
 
     const initialSteps: ApplyStepItem[] = [
       {
@@ -278,192 +278,101 @@ export function Workspace({
         label: "",
         doc_key: imp.doc_key,
         spec_name: specDisplayName(specs.find((s) => s.id === imp.spec_id)) || imp.spec_name,
-        status: "pending" as const,
+        status: "running" as const,
       })),
     ];
 
     setApplyingModalState({
       isOpen: true,
       steps: initialSteps,
-      progress: 10,
+      progress: 25,
       isFinished: false,
     });
 
-    // 1. Apply primary document only when changed
     const primaryChanged =
       (proposalObj.proposed_content || "").trim() !== (proposalObj.original_content || "").trim();
+    const realDocKey = (slot.doc as string) === "discovery" ? "brief" : slot.doc;
+    const batchItems: BatchDocumentItem[] = [];
+
+    if (primaryChanged) {
+      batchItems.push({
+        doc_key: realDocKey,
+        spec_id: slot.specId || null,
+        content: proposalObj.proposed_content,
+      });
+    }
+    for (const impact of downstreamValid) {
+      batchItems.push({
+        doc_key: (impact.doc_key as string) === "discovery" ? "brief" : impact.doc_key,
+        spec_id: impact.spec_id || null,
+        content: impact.proposed_content,
+      });
+    }
+
+    const msgId = proposalObj.messageId || proposalObj.id;
     try {
+      if (!token) {
+        throw new Error(t("chat.signInRequired"));
+      }
+      if (batchItems.length > 0) {
+        await applyProposalDocumentsBatch(token, projectId, batchItems, msgId);
+      } else if (msgId && !msgId.startsWith("prop_")) {
+        await updateAgentChatMessageStatus(token, msgId, "applied").catch(() => {});
+      }
+
       if (primaryChanged) {
         const primaryContent = proposalObj.proposed_content;
         const htmlContent = primaryContent.trim().startsWith("<")
           ? sanitizeHtml(primaryContent)
           : mdToHtml(primaryContent);
-
         const storageKey = `kosmo.phase.${projectId}.${currentKey}`;
-
-        if (slot.doc === "design") {
-          try {
-            const apollonKey = `kosmo.apollon.${projectId}.${slot.specId ? `${slot.specId}_design` : "design"}`;
-            let model = null;
-            try {
-              model = JSON.parse(primaryContent);
-            } catch {
-              const { parseApollonDesign } = await import("@/lib/apollon-parser");
-              model = parseApollonDesign(primaryContent);
-            }
-            if (model && Array.isArray(model.nodes) && model.nodes.length > 0) {
-              localStorage.setItem(apollonKey, JSON.stringify(model));
-            }
-          } catch (e) {
-            console.warn("Could not sync Apollon model in localStorage:", e);
-          }
-        }
-
-        if (!token) {
-          throw new Error(t("chat.signInRequired"));
-        }
-        const realDocKey = (slot.doc as string) === "discovery" ? "brief" : slot.doc;
-        await persistProjectDocument(token, projectId, realDocKey, primaryContent, slot.specId);
-
         localStorage.setItem(storageKey, htmlContent);
         setCurrentDocContent(htmlContent);
         setGenerated((prev) => ({ ...prev, [currentKey]: true }));
       }
 
-      // Update primary step to completed
-      setApplyingModalState((prev) => ({
-        ...prev,
-        progress: Math.round((1 / totalStepsCount) * 85),
-        steps: prev.steps.map((s, i) =>
-          i === 0 ? { ...s, status: "completed" } : i === 1 ? { ...s, status: "running" } : s,
-        ),
-      }));
+      for (const impact of downstreamValid) {
+        const htmlContent = impact.proposed_content.trim().startsWith("<")
+          ? sanitizeHtml(impact.proposed_content)
+          : mdToHtml(impact.proposed_content);
+        const impactKey = docKey(impact.spec_id, impact.doc_key as DocKey);
+        localStorage.setItem(`kosmo.phase.${projectId}.${impactKey}`, htmlContent);
+        setGenerated((prev) => ({ ...prev, [impactKey]: true }));
+      }
     } catch (err) {
-      console.error("[handleApplyProposal] Error applying primary doc:", err);
+      console.error("[handleApplyProposal] Error applying proposal batch:", err);
       const errMsg = err instanceof Error ? err.message : t("proposalApply.errorDescription");
       setApplyErrorBanner(errMsg);
       toast.error(errMsg);
       setApplyingModalState((prev) => ({
         ...prev,
         isFinished: true,
-        steps: prev.steps.map((s, i) => (i === 0 ? { ...s, status: "error" } : s)),
+        steps: prev.steps.map((s) => ({ ...s, status: "error" })),
       }));
       return;
     }
 
-    // 2. Apply downstream impacts sequentially
-    let downstreamFailed = false;
-    for (let i = 0; i < downstreamValid.length; i++) {
-      const impact = downstreamValid[i];
-      const stepIndex = i + 1;
-
-      setApplyingModalState((prev) => ({
-        ...prev,
-        steps: prev.steps.map((s, idx) => (idx === stepIndex ? { ...s, status: "running" } : s)),
-      }));
-
-      try {
-        const htmlContent = impact.proposed_content.trim().startsWith("<")
-          ? sanitizeHtml(impact.proposed_content)
-          : mdToHtml(impact.proposed_content);
-
-        const impactKey = docKey(impact.spec_id, impact.doc_key as DocKey);
-        const storageKey = `kosmo.phase.${projectId}.${impactKey}`;
-        if (!token) throw new Error(t("chat.signInRequired"));
-        await persistProjectDocument(
-          token,
-          projectId,
-          impact.doc_key,
-          impact.proposed_content,
-          impact.spec_id,
-        );
-        localStorage.setItem(storageKey, htmlContent);
-
-        if (impact.doc_key === "design") {
-          try {
-            const apollonKey = `kosmo.apollon.${projectId}.${impact.spec_id ? `${impact.spec_id}_design` : "design"}`;
-            let model = null;
-            try {
-              model = JSON.parse(impact.proposed_content);
-            } catch {
-              const { parseApollonDesign } = await import("@/lib/apollon-parser");
-              model = parseApollonDesign(impact.proposed_content);
-            }
-            if (model && Array.isArray(model.nodes) && model.nodes.length > 0) {
-              localStorage.setItem(apollonKey, JSON.stringify(model));
-            }
-          } catch (e) {
-            console.warn("Could not sync downstream Apollon model in localStorage:", e);
-          }
-        }
-
-        setGenerated((prev) => ({ ...prev, [impactKey]: true }));
-
-        const nextRunningIdx = stepIndex + 1;
-        setApplyingModalState((prev) => ({
-          ...prev,
-          progress: Math.round(((stepIndex + 1) / totalStepsCount) * 85),
-          steps: prev.steps.map((s, idx) =>
-            idx === stepIndex
-              ? { ...s, status: "completed" }
-              : idx === nextRunningIdx
-                ? { ...s, status: "running" }
-                : s,
-          ),
-        }));
-      } catch (impErr) {
-        downstreamFailed = true;
-        const errMsg =
-          impErr instanceof Error ? impErr.message : t("proposalApply.errorDescription");
-        setApplyErrorBanner(`${impact.name || impact.doc_key}: ${errMsg}`);
-        toast.error(errMsg);
-        console.error(
-          `[handleApplyProposal] Error applying downstream impact for ${impact.doc_key}:`,
-          impErr,
-        );
-        setApplyingModalState((prev) => ({
-          ...prev,
-          steps: prev.steps.map((s, idx) =>
-            idx >= stepIndex && (idx === stepIndex || s.status === "pending")
-              ? { ...s, status: "error" }
-              : s,
-          ),
-        }));
-        break;
-      }
-    }
-
-    if (downstreamFailed) {
-      setEditorKey((k) => k + 1);
-      setApplyingModalState((prev) => ({ ...prev, isFinished: true }));
-      return;
-    }
-
-    // 3. Mark proposal as applied and cleanup local storage proposal draft
+    // Mark proposal as applied and cleanup local storage proposal draft
     setActiveProposal(null);
     const key = `kosmo.proposal.${projectId}.${slot.doc}.${slot.specId || "global"}`;
     try {
       localStorage.removeItem(key);
     } catch {}
 
-    const msgId = proposalObj.messageId || proposalObj.id;
     if (msgId) {
       setProposalStatusUpdate({ id: msgId, status: "applied" });
-      if (token && !msgId.startsWith("prop_")) {
-        updateAgentChatMessageStatus(token, msgId, "applied").catch(() => {});
-      }
     }
     window.dispatchEvent(new CustomEvent("kosmo:refresh-generated", { detail: { projectId } }));
 
-    // 4. Force editor remount to show updated content immediately
+    // Force editor remount to show updated content immediately
     setEditorKey((k) => k + 1);
 
-    // 5. Complete modal state (will wait for user to click Continue)
+    // Complete modal state (will wait for user to click Continue)
     setApplyingModalState((prev) => ({
       ...prev,
       progress: 100,
       isFinished: true,
-      steps: prev.steps.map((s) => (s.status === "running" ? { ...s, status: "completed" } : s)),
+      steps: prev.steps.map((s) => ({ ...s, status: "completed" })),
     }));
   };
 
