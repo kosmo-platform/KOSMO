@@ -78,7 +78,7 @@ class CodegenLock:
                         }
                         for spec_row in spec_rows
                     ]
-            except (SQLAlchemyError, ValueError) as exc:
+            except (SQLAlchemyError, ValueError, RuntimeError) as exc:
                 logger.warning("CodegenLock.specs: ORM fetch failed: %s", exc)
                 self._specs = []
         return self._specs
@@ -95,7 +95,7 @@ class CodegenLock:
                     )
                     rows = session.execute(stmt).scalars().all()
                     self._implemented = {str(spec_id_row) for spec_id_row in rows if spec_id_row}
-            except (SQLAlchemyError, ValueError) as exc:
+            except (SQLAlchemyError, ValueError, RuntimeError) as exc:
                 logger.warning("CodegenLock.implemented: ORM fetch failed: %s", exc)
                 self._implemented = set()
         return self._implemented
@@ -125,7 +125,7 @@ class CodegenLock:
                             continue
                         bucket = result.setdefault(str(row_spec_id), {})
                         bucket[str(doc_key)] = str(content or "")
-            except (SQLAlchemyError, ValueError) as exc:
+            except (SQLAlchemyError, ValueError, RuntimeError) as exc:
                 logger.warning("CodegenLock.spec_documents_map: ORM fetch failed: %s", exc)
                 result = {}
             self._spec_documents = result
@@ -151,7 +151,7 @@ class CodegenLock:
                             "tasks_markdown": str(snap.tasks_markdown or ""),
                             "commit_sha": str(snap.commit_sha or ""),
                         }
-            except (SQLAlchemyError, ValueError) as exc:
+            except (SQLAlchemyError, ValueError, RuntimeError) as exc:
                 logger.warning("CodegenLock.compiled_snapshots_map: ORM fetch failed: %s", exc)
                 result = {}
             self._compiled_snapshots = result

@@ -283,6 +283,10 @@ def test_expired_cancel_scopes_only_matching_spec(tmp_path: Path) -> None:
                 "app.modules.codegen.router.CodegenService.find_persisted_spec_id_for_generation",
                 return_value=spec_id,
             ),
+            patch(
+                "app.modules.codegen.router.CodegenLock.implemented",
+                return_value=set(),
+            ),
             patch("app.modules.codegen.router.CodegenService.reset_project_code") as reset,
         ):
             resp = TestClient(app).post(
