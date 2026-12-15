@@ -490,8 +490,8 @@ def run_overview_chat_agent(
 
     system_prompt = _load_overview_chat_system()
 
-    brief_section = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
-    roadmap_section = f"ROADMAP MAESTRO (Fuente de Verdad de Arquitectura - Inmutable):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+    brief_section = f"DISCOVERY BRIEF DEL PROYECTO (Contexto de negocio; solo lectura en Overview):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+    roadmap_section = f"ROADMAP MAESTRO (Arquitectura global y dependencias; solo lectura en Overview):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
     specs_section = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
     spec_info_section = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
 
@@ -595,11 +595,16 @@ def run_requirements_chat_agent(
 
     system_prompt = _load_requirements_chat_system()
 
-    brief_section = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
-    roadmap_section = f"ROADMAP MAESTRO (Fuente de Verdad de Arquitectura - Inmutable):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+    brief_section = f"DISCOVERY BRIEF DEL PROYECTO (Contexto de negocio; solo lectura en Requisitos):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+    roadmap_section = f"ROADMAP MAESTRO (Arquitectura global; solo lectura en Requisitos):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
     specs_section = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
     spec_info_section = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
-    overview_section = f"OVERVIEW DEL MÓDULO (Límites Scope In / Out - Inmutable):\n```markdown\n{overview_content}\n```\n\n" if overview_content else ""
+    overview_section = (
+        f"OVERVIEW DEL MÓDULO (Frontera Incluye / Excluye; solo lectura en Requisitos — "
+        f"Requisitos detalla reglas, obligatoriedad y validaciones de estas capacidades):\n```markdown\n{overview_content}\n```\n\n"
+        if overview_content
+        else ""
+    )
 
     user_prompt = (
         f"PROYECTO: {proj_name}\n"
@@ -702,8 +707,8 @@ def run_design_chat_agent(
 
     system_prompt = _load_design_chat_system()
 
-    brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Fuente de Verdad de Negocio - Inmutable):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
-    roadmap_sec = f"ROADMAP MAESTRO (Fuente de Verdad de Arquitectura - Inmutable):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
+    brief_sec = f"DISCOVERY BRIEF DEL PROYECTO (Contexto de negocio; solo lectura en Diseño):\n```markdown\n{brief_content}\n```\n\n" if brief_content else ""
+    roadmap_sec = f"ROADMAP MAESTRO (Arquitectura global; solo lectura en Diseño):\n```markdown\n{roadmap_content}\n```\n\n" if roadmap_content else ""
     specs_sec = f"{_format_specs_summary(specs_list)}\n\n" if specs_list else ""
     spec_info_sec = f"INFORMACIÓN DEL MÓDULO ACTUAL:\n- Nombre: {spec_name}\n- Descripción: {spec_info.get('description', '')}\n- Dependencias Upstream: {spec_info.get('dependencies', 'Ninguna')}\n\n"
     overview_sec = f"OVERVIEW DEL MÓDULO (Límites Scope In / Out):\n```markdown\n{overview_content}\n```\n\n" if overview_content else ""

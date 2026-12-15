@@ -22,15 +22,21 @@ class TestSubphaseChatAgents(unittest.TestCase):
         ov_prompt = _load_overview_chat_system()
         self.assertTrue(len(ov_prompt) > 100)
         self.assertIn("Overview", ov_prompt)
+        self.assertIn("JERARQUÍA SDD", ov_prompt)
+        self.assertNotIn("ANTI-SYCOPHANCY", ov_prompt)
 
         req_prompt = _load_requirements_chat_system()
         self.assertTrue(len(req_prompt) > 100)
         self.assertIn("Funcionalidades", req_prompt)
+        self.assertIn("JERARQUÍA SDD", req_prompt)
+        self.assertIn("texto libre", req_prompt)
+        self.assertNotIn("ANTI-SYCOPHANCY", req_prompt)
         self.assertNotIn("Criterios de Aceptación", req_prompt)
 
         des_prompt = _load_design_chat_system()
         self.assertTrue(len(des_prompt) > 100)
         self.assertIn("Diseño", des_prompt)
+        self.assertNotIn("ANTI-SYCOPHANCY", des_prompt)
 
     @patch("app.modules.agents.service._read_document")
     def test_read_design_from_db(self, mock_read_doc):
@@ -207,6 +213,56 @@ class TestSubphaseChatAgents(unittest.TestCase):
         self.assertEqual(complete_ev["data"]["proposal"]["doc_key"], "overview")
         self.assertEqual(len(complete_ev["data"]["downstream_impacts"]), 1)
         self.assertEqual(complete_ev["data"]["downstream_impacts"][0]["spec_id"], "spec_1")
+
+    @patch("app.modules.agents.chat.chat_runners._resolve_model")
+    @patch("app.modules.agents.chat.chat_runners.project_document_model", side_effect=lambda m, *_a, **_kw: m)
+    @patch("app.modules.agents.chat.chat_runners._read_project_info_from_db", return_value={"name": "Apuntes", "content_language": "es"})
+    @patch("app.modules.agents.chat.chat_runners._read_brief_from_db", return_value="# Brief")
+    @patch("app.modules.agents.chat.chat_runners._read_roadmap_from_db", return_value="# Roadmap")
+    @patch("app.modules.agents.chat.chat_runners._read_specs_from_db", return_value=[])
+    @patch("app.modules.agents.chat.chat_runners._read_spec_info_from_db", return_value={"name": "Acceso", "description": "Registro", "dependencies": "Ninguna"})
+    @patch("app.modules.agents.chat.chat_runners._read_overview_from_db", return_value="# Overview\nRegistro con unidad académica")
+    @patch("app.modules.agents.chat.chat_runners._read_requirements_from_db", return_value="# Requisitos: Acceso\n### Requisito 1: Registro")
+    @patch("app.modules.agents.chat.chat_runners._get_conversation_history_messages", return_value=[])
+    @patch("app.modules.agents.chat.chat_runners._log_chat_token_usage")
+    def test_requirements_chat_context_allows_field_refinement_without_immutable_fright(
+        self, _mock_log, _mock_hist, _mock_req, _mock_ov, _mock_spec, _mock_specs, _mock_rm, _mock_br, _mock_proj, _mock_pdoc, mock_resolve
+    ):
+        from app.modules.agents.service import run_requirements_chat_agent
+
+        captured_messages = []
+        mock_model = MagicMock()
+
+        def _capture_invoke(msgs):
+            captured_messages.extend(msgs)
+            return MagicMock(content=json.dumps({
+                "reply_text": "Actualizado el Requisito 1.",
+                "has_proposal": True,
+                "proposal": {
+                    "summary": "Campo unidad académica de texto libre y opcional.",
+                    "changes": [{"action": "modify", "section": "Requisito 1", "detail": "Texto libre y opcional"}],
+                    "proposed_content": "# Requisitos: Acceso\n### Requisito 1: Registro"
+                }
+            }))
+
+        mock_model.invoke.side_effect = _capture_invoke
+        mock_resolve.return_value = mock_model
+
+        with patch("app.modules.agents.propagation.propagate_cascade_sync", return_value=[]):
+            res = run_requirements_chat_agent(
+                project_id="proj-1",
+                user_id="user-1",
+                api_key="sk-test",
+                provider="deepseek",
+                model_name="deepseek-flash",
+                message="La unidad académica debe escribirse manualmente y poder quedar en blanco",
+                spec_id="spec-1",
+            )
+
+        self.assertTrue(res["has_proposal"])
+        human_prompt = str(captured_messages[-1].content)
+        self.assertIn("Requisitos detalla reglas, obligatoriedad y validaciones", human_prompt)
+        self.assertNotIn("- Inmutable", human_prompt)
 
 
 if __name__ == "__main__":
