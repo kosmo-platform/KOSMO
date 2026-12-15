@@ -212,8 +212,8 @@ export function SpecsOverview({
               } catch (err) {
                 console.error("Failed to update openSpecs", err);
               }
-              // Navigate to overview
-              onNavigateSpec(spec.id, "overview");
+              // Navigate to the first user-facing specification phase
+              onNavigateSpec(spec.id, userFacingSpecDocKeys[0] ?? "overview");
             };
 
             return (

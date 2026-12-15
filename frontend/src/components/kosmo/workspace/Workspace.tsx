@@ -16,7 +16,6 @@ import {
   FileDiff,
   ArrowRight,
   Lock,
-  Map,
   HelpCircle,
   ClipboardCheck,
   Loader2,
@@ -991,10 +990,9 @@ export function Workspace({
   };
 
   // Semantic flags
-  const isDiscovery = specId === null && doc === "brief";
-  const isRoadmap = specId === null && doc === "roadmap";
-  const isSpecsView = specId === null && doc === "specs";
-  const isSpecPhase = specId !== null;
+  const isSpecsView = slot.specId === null && slot.doc === "specs";
+  const isGlobalDoc = slot.specId === null && slot.doc !== "specs";
+  const isSpecPhase = slot.specId !== null;
 
   // Orden estricto spec-por-spec (espejo del guard backend CODEGEN_STRICT_SPEC_ORDER):
   // la spec actual está bloqueada si alguna spec anterior no está terminada (code generado).
@@ -1005,8 +1003,6 @@ export function Workspace({
   const specStepDocs: DocKey[] = userFacingSpecDocs;
   const contextSpec = slot.specId ? (specs.find((s) => s.id === slot.specId) ?? null) : null;
   const specStepActiveIdx = isSpecPhase ? specStepDocs.indexOf(slot.doc) : -1;
-  const discoveryGenerated = generatedLoaded && !!generated["brief"];
-  const roadmapGenerated = generatedLoaded && !!generated["roadmap"];
 
   const [currentDocContent, setCurrentDocContent] = useState<string>("");
 
@@ -1083,13 +1079,9 @@ export function Workspace({
     } catch {}
   }, [activeProposal, projectId, slot.doc, slot.specId]);
 
-  const stageKey: StageKey = isDiscovery
-    ? "discovery"
-    : isRoadmap
-      ? "roadmap"
-      : isSpecsView
-        ? "specs"
-        : ((slot.doc === "brief" ? "discovery" : slot.doc) as StageKey);
+  const stageKey: StageKey = isSpecsView
+    ? "specs"
+    : ((slot.doc === "brief" ? "discovery" : slot.doc) as StageKey);
 
   const stageTheme = STAGE_COLORS[stageKey] || STAGE_COLORS.discovery;
 
@@ -1168,7 +1160,7 @@ export function Workspace({
           </button>
           <ChevronRight className="h-3 w-3" />
           <button
-            onClick={() => navigateTo(null, "brief")}
+            onClick={() => navigateTo(null, userFacingGlobalDocs[0] ?? "brief")}
             className="hover:text-indigo-600 hover:underline"
           >
             {project.name}
@@ -1177,7 +1169,7 @@ export function Workspace({
             <>
               <ChevronRight className="h-3 w-3" />
               <button
-                onClick={() => navigateTo(contextSpec.id, "overview")}
+                onClick={() => navigateTo(contextSpec.id, userFacingSpecDocs[0] ?? "overview")}
                 className="hover:text-indigo-600 hover:underline"
               >
                 {specDisplayName(contextSpec)}
@@ -1203,14 +1195,7 @@ export function Workspace({
           <div className="flex items-center gap-2 flex-wrap">
             {/* ── Quality Gates Contextual Buttons ── */}
             {(() => {
-              const isCurrentPhaseGenerated =
-                slot.doc === "brief"
-                  ? discoveryGenerated
-                  : slot.doc === "roadmap"
-                    ? roadmapGenerated
-                    : slot.doc === "specs"
-                      ? specs.length > 0
-                      : isGenerated;
+              const isCurrentPhaseGenerated = slot.doc === "specs" ? specs.length > 0 : isGenerated;
 
               const qualityGatesSupport = getQualityGatesSupportForDocumentKey(
                 sddWorkflowCatalog,
@@ -1291,65 +1276,53 @@ export function Workspace({
           </div>
         </div>
 
-        {/* ── Discovery Banner (project-level, only visible in Discovery) ── */}
-        {isDiscovery && (
-          <>
-            <button
-              onClick={() => navigateTo(null, "brief")}
-              className="mt-3 flex w-full items-center gap-3 rounded-xl border px-4 py-2.5 transition-all bg-indigo-50 border-indigo-200 ring-1 ring-indigo-200 shadow-sm"
-            >
-              <div className="grid h-8 w-8 place-items-center rounded-lg transition bg-indigo-600 text-white shadow-sm">
-                <Compass className="h-4 w-4" />
-              </div>
-              <div className="text-left flex-1 min-w-0">
-                <div className="text-sm font-medium text-indigo-900">
-                  {t("workspace.discovery")}
+        {/* ── Global Document Banner (project-level phases driven by catalog) ── */}
+        {isGlobalDoc &&
+          (() => {
+            const globalTheme =
+              slot.doc === "roadmap"
+                ? {
+                    button: "bg-sky-50 border-sky-200 ring-1 ring-sky-200",
+                    icon: "bg-sky-600 text-white",
+                    title: "text-sky-900",
+                  }
+                : {
+                    button: "bg-indigo-50 border-indigo-200 ring-1 ring-indigo-200",
+                    icon: "bg-indigo-600 text-white",
+                    title: "text-indigo-900",
+                  };
+            const BannerIcon = DOCS[slot.doc]?.icon ?? Compass;
+            const titleKey = slot.doc === "brief" ? "discovery" : slot.doc;
+            return (
+              <button
+                onClick={() => navigateTo(null, slot.doc)}
+                className={`mt-3 flex w-full items-center gap-3 rounded-xl border px-4 py-2.5 transition-all shadow-sm ${globalTheme.button}`}
+              >
+                <div
+                  className={`grid h-8 w-8 place-items-center rounded-lg transition shadow-sm ${globalTheme.icon}`}
+                >
+                  <BannerIcon className="h-4 w-4" />
                 </div>
-                <div className="text-[11px] text-slate-500">
-                  {t("workspace.brief_sub", "Brief inicial y contexto del proyecto.")}
+                <div className="text-left flex-1 min-w-0">
+                  <div className={`text-sm font-medium ${globalTheme.title}`}>
+                    {t(`workspace.${titleKey}`, DOCS[slot.doc]?.label || slot.doc)}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {t(`workspace.${slot.doc}_sub`, DOCS[slot.doc]?.sub || "")}
+                  </div>
                 </div>
-              </div>
-              {discoveryGenerated ? (
-                <Badge tone="green">
-                  <CheckCircle2 className="h-3 w-3 mr-1" /> {t("status.completed")}
-                </Badge>
-              ) : (
-                <Badge tone="slate">
-                  <Circle className="h-3 w-3 mr-1" /> {t("status.pending")}
-                </Badge>
-              )}
-            </button>
-          </>
-        )}
-
-        {/* ── Roadmap Banner (project-level, only visible in Roadmap) ── */}
-        {isRoadmap && (
-          <button
-            onClick={() => navigateTo(null, "roadmap")}
-            className="mt-3 flex w-full items-center gap-3 rounded-xl border px-4 py-2.5 transition-all bg-sky-50 border-sky-200 ring-1 ring-sky-200 shadow-sm"
-          >
-            <div className="grid h-8 w-8 place-items-center rounded-lg transition bg-sky-600 text-white shadow-sm">
-              <Map className="h-4 w-4" />
-            </div>
-            <div className="text-left flex-1 min-w-0">
-              <div className="text-sm font-medium text-sky-900">
-                {t("workspace.roadmap", "Hoja de Ruta")}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                {t("workspace.roadmap_sub", "Plan Maestro y módulos del sistema.")}
-              </div>
-            </div>
-            {roadmapGenerated ? (
-              <Badge tone="green">
-                <CheckCircle2 className="h-3 w-3 mr-1" /> {t("status.completed")}
-              </Badge>
-            ) : (
-              <Badge tone="slate">
-                <Circle className="h-3 w-3 mr-1" /> {t("status.pending")}
-              </Badge>
-            )}
-          </button>
-        )}
+                {isGenerated ? (
+                  <Badge tone="green">
+                    <CheckCircle2 className="h-3 w-3 mr-1" /> {t("status.completed")}
+                  </Badge>
+                ) : (
+                  <Badge tone="slate">
+                    <Circle className="h-3 w-3 mr-1" /> {t("status.pending")}
+                  </Badge>
+                )}
+              </button>
+            );
+          })()}
 
         {/* ── Specs Banner (global, only visible in Specs view) ── */}
         {isSpecsView && (
@@ -1601,49 +1574,14 @@ export function Workspace({
                     <Sparkles className="h-3.5 w-3.5" /> {t("workspace.generateWithAI")}
                   </button>
                 </div>
-              ) : isDiscovery ? (
-                /* Discovery: Generar brief → Ir a Specs */
-                !discoveryGenerated ? (
-                  <button
-                    onClick={() => startGenerate(slot, "generate")}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel("brief")}
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => navigateTo(null, "roadmap")}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
-                  >
-                    {t("workspace.goToRoadmap", "Ir a Hoja de Ruta")}{" "}
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                )
-              ) : isRoadmap ? (
-                /* Roadmap: Generar roadmap → Ir a Specs */
-                !roadmapGenerated ? (
-                  <button
-                    onClick={() => startGenerate(slot, "generate")}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel("roadmap")}
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => navigateTo(null, "specs")}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
-                  >
-                    {t("workspace.goToSpecs")} <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                )
               ) : isSpecsView ? (
-                /* Specs view: Generar specs → Ir al primer módulo */
+                /* Specs view: Generar specs → Ir a la siguiente fase en secuencia (global o primer módulo) */
                 specs.length === 0 ? (
                   <button
                     onClick={() =>
                       setWorking({
                         specId: null,
-                        doc: "brief",
+                        doc: userFacingGlobalDocs[0] ?? "brief",
                         mode: "generate-specs",
                         toLabel: t("workspace.productSpecs"),
                       })
@@ -1653,12 +1591,56 @@ export function Workspace({
                     <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel("specs")}
                   </button>
                 ) : (
+                  (() => {
+                    const specsTarget = next ?? {
+                      specId: specs[0].id,
+                      doc: userFacingSpecDocs[0] ?? "overview",
+                    };
+                    const targetLabelKey =
+                      specsTarget.doc === "brief" ? "discovery" : specsTarget.doc;
+                    const buttonText =
+                      specsTarget.specId === null
+                        ? `${t("workspace.nextPhase")} ${t(
+                            `workspace.${targetLabelKey}`,
+                            DOCS[specsTarget.doc]?.label || specsTarget.doc,
+                          )}`
+                        : t("workspace.goToFirstModule");
+                    return (
+                      <button
+                        onClick={() => navigateTo(specsTarget.specId, specsTarget.doc)}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
+                      >
+                        {buttonText} <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    );
+                  })()
+                )
+              ) : isGlobalDoc ? (
+                /* Fases globales documentales dirigidas por SddWorkflowCatalog */
+                !isGenerated ? (
                   <button
-                    onClick={() => navigateTo(specs[0].id, "overview")}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
+                    onClick={() => startGenerate(slot, "generate")}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
                   >
-                    {t("workspace.goToFirstModule")} <ArrowRight className="h-3.5 w-3.5" />
+                    <Sparkles className="h-3.5 w-3.5" /> {phaseActionLabel(slot.doc)}
                   </button>
+                ) : (
+                  next && (
+                    <button
+                      onClick={() => navigateTo(next.specId, next.doc)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition-colors"
+                    >
+                      {next.doc === "roadmap"
+                        ? t("workspace.goToRoadmap", "Ir a Hoja de Ruta")
+                        : next.doc === "specs"
+                          ? t("workspace.goToSpecs")
+                          : `${t("workspace.nextPhase")} ${t(
+                              `workspace.${next.doc === "brief" ? "discovery" : next.doc}`,
+                              DOCS[next.doc]?.label || next.doc,
+                            )}`}{" "}
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )
                 )
               ) : /* Spec phases */
               !isGenerated ? (

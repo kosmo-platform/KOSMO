@@ -46,10 +46,7 @@ class SddPhaseDefinitionSchema(BaseModel):
     scope: Literal["project_global", "per_specification"]
     order: int
     visibility: Literal["user_facing", "headless_codegen", "internal_legacy"]
-    depends_on_phase_ids: list[str]
     supported_quality_gates: SddQualityGatesSupportSchema
-    supports_chat: bool
-    supports_ai_generation: bool
     supports_translation: bool
     short_indicator: str = ""
 
@@ -57,10 +54,7 @@ class SddPhaseDefinitionSchema(BaseModel):
 class AgentSlotDefinitionSchema(BaseModel):
     slot_key: str
     phase_id: str
-    slot_role: Literal["creator", "reviewer", "assistant", "translator", "code_generator"]
-    visibility: Literal["user_facing", "headless_codegen", "internal_legacy"]
     required_for_workspace_readiness: bool
-    uses_opencode_catalog: bool = False
 
 
 class SddWorkflowCatalogResponse(BaseModel):

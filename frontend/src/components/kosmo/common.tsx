@@ -9,7 +9,6 @@ import {
   ChevronDown,
   Settings,
   Layers,
-  Compass,
   Loader2,
   Github,
   Cpu,
@@ -22,12 +21,12 @@ import {
   Folder,
   FolderOpen,
   Lock,
-  Map,
 } from "lucide-react";
 import type { DocKey, ProjectMeta, ProjectStatus, View } from "@/lib/types";
 import { DOCS } from "@/lib/constants";
 import {
   getLatestSddWorkflowCatalog,
+  getUserFacingGlobalPhases,
   getUserFacingSpecificationDocumentKeys,
   useSddWorkflowCatalog,
 } from "@/hooks/use-sdd-workflow-catalog";
@@ -499,6 +498,9 @@ export function ProjectTree({
 }) {
   const { t } = useTranslation();
   const sddCatalog = useSddWorkflowCatalog();
+  const userFacingGlobalDocs = getUserFacingGlobalPhases(sddCatalog).map(
+    (phase) => phase.document_key as DocKey,
+  );
   const userFacingSpecDocs = getUserFacingSpecificationDocumentKeys(sddCatalog);
   const [specs] = useProjectSpecs(projectId);
   const [generated, , { isLoaded: generatedLoaded }] = useGenerated(projectId);
@@ -527,150 +529,157 @@ export function ProjectTree({
     isSpecPhaseUnlockedFor(specs, generated, generatedLoaded, specId, doc, strictSpecOrder);
 
   const disabledCls = "opacity-40 cursor-not-allowed pointer-events-none";
+  const globalItemClasses: Partial<Record<DocKey, string>> = {
+    brief: "bg-indigo-50 text-indigo-700 font-medium",
+    roadmap: "bg-sky-50 text-sky-700 font-medium",
+  };
+  const globalHoverClasses: Partial<Record<DocKey, string>> = {
+    brief: "text-slate-600 hover:bg-indigo-50/80 hover:text-indigo-700",
+    roadmap: "text-slate-600 hover:bg-sky-50/80 hover:text-sky-700",
+  };
 
   return (
     <div className="ml-5 mt-0.5 border-l border-border pl-2">
-      {/* Discovery (project-level) */}
-      <button
-        onClick={() => !disabled && onPick(null, "brief")}
-        disabled={disabled}
-        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors ${
-          disabled
-            ? disabledCls
-            : isActive(null, "brief")
-              ? "bg-indigo-50 text-indigo-700 font-medium"
-              : "text-slate-600 hover:bg-indigo-50/80 hover:text-indigo-700"
-        }`}
-      >
-        <Compass className="h-3.5 w-3.5" />
-        <TruncatedTooltipText text={t("workspace.discovery")} className="text-left" />
-      </button>
+      {userFacingGlobalDocs.map((d) => {
+        if (d === "specs") {
+          return (
+            <div key={d} className={`mt-0.5 ${disabled ? disabledCls : ""}`}>
+              <button
+                onClick={() => {
+                  if (disabled) return;
+                  setSpecsRootOpen(!specsRootOpen);
+                  onPick(null, "specs");
+                }}
+                disabled={disabled}
+                className={`group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] transition-colors ${
+                  isActive(null, "specs")
+                    ? "bg-violet-50 text-violet-700 font-medium"
+                    : "text-slate-700 hover:bg-violet-50/80 hover:text-violet-700"
+                }`}
+              >
+                {specsRootOpen ? (
+                  <ChevronDown className="h-3 w-3 text-slate-400" />
+                ) : (
+                  <ChevronRight className="h-3 w-3 text-slate-400" />
+                )}
+                <Layers className="h-3.5 w-3.5 text-violet-500" />
+                <TruncatedTooltipText text={t("workspace.specs")} className="text-left" />
+                <span className="ml-auto text-[10px] text-slate-400 group-hover:text-slate-500">
+                  {specs.length > 0 ? `${specs.length}` : ""}
+                </span>
+              </button>
 
-      {/* Roadmap (project-level) */}
-      <button
-        onClick={() => !disabled && onPick(null, "roadmap")}
-        disabled={disabled}
-        className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors ${
-          disabled
-            ? disabledCls
-            : isActive(null, "roadmap")
-              ? "bg-sky-50 text-sky-700 font-medium"
-              : "text-slate-600 hover:bg-sky-50/80 hover:text-sky-700"
-        }`}
-      >
-        <Map className="h-3.5 w-3.5" />
-        <TruncatedTooltipText text={t("workspace.roadmap", "Roadmap")} className="text-left" />
-      </button>
-
-      {/* Especificaciones (Root) */}
-      <div className={`mt-0.5 ${disabled ? disabledCls : ""}`}>
-        <button
-          onClick={() => {
-            if (disabled) return;
-            setSpecsRootOpen(!specsRootOpen);
-            onPick(null, "specs");
-          }}
-          disabled={disabled}
-          className={`group flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] transition-colors ${
-            isActive(null, "specs")
-              ? "bg-violet-50 text-violet-700 font-medium"
-              : "text-slate-700 hover:bg-violet-50/80 hover:text-violet-700"
-          }`}
-        >
-          {specsRootOpen ? (
-            <ChevronDown className="h-3 w-3 text-slate-400" />
-          ) : (
-            <ChevronRight className="h-3 w-3 text-slate-400" />
-          )}
-          <Layers className="h-3.5 w-3.5 text-violet-500" />
-          <TruncatedTooltipText text={t("workspace.specs")} className="text-left" />
-          <span className="ml-auto text-[10px] text-slate-400 group-hover:text-slate-500">
-            {specs.length > 0 ? `${specs.length}` : ""}
-          </span>
-        </button>
-
-        {specsRootOpen && (
-          <div className="ml-4 border-l border-border pl-2">
-            {specs.length === 0 && (
-              <div className="px-2 py-1.5 text-[11px] italic text-slate-400">
-                {t("workspace.generateFromSpecs", "Genera specs desde Especificaciones")}
-              </div>
-            )}
-            {specs.map((s) => {
-              const open = openSpecs[s.id] ?? false;
-              return (
-                <div key={s.id} className="mt-0.5">
-                  <button
-                    onClick={() => setOpenSpecs((prev) => ({ ...prev, [s.id]: !open }))}
-                    className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
-                  >
-                    {open ? (
-                      <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
-                    ) : (
-                      <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
-                    )}
-                    <Box className="h-3 w-3 shrink-0 text-violet-500" />
-                    <TruncatedTooltipText text={specDisplayName(s)} className="text-left" />
-                  </button>
-                  {open && (
-                    <div className="ml-4 border-l border-border pl-2">
-                      {userFacingSpecDocs.map((d) => {
-                        const D = DOCS[d];
-                        const Icon = D.icon;
-                        const active = isActive(s.id, d);
-                        const isGen = generatedLoaded && !!generated[docKey(s.id, d)];
-                        const specUnlocked = isSpecOrderUnlocked(
-                          specs,
-                          generated,
-                          generatedLoaded,
-                          s.id,
-                          strictSpecOrder,
-                        );
-                        const phaseUnlocked = isSpecPhaseUnlocked(s.id, d);
-                        return (
-                          <button
-                            key={d}
-                            onClick={() => phaseUnlocked && !disabled && onPick(s.id, d)}
-                            disabled={disabled || !phaseUnlocked}
-                            title={
-                              !specUnlocked
-                                ? t("apiErrors.spec_out_of_order")
-                                : !phaseUnlocked
-                                  ? t("workspace.completePreviousPhaseFirst")
-                                  : undefined
-                            }
-                            className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-[12.5px] transition-colors ${
-                              active
-                                ? "bg-indigo-50 text-indigo-700 font-medium"
-                                : !phaseUnlocked
-                                  ? "cursor-not-allowed text-slate-400 opacity-60"
-                                  : isGen
-                                    ? "text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-700"
-                                    : "text-slate-400 hover:bg-slate-100 hover:text-slate-600"
-                            }`}
-                          >
-                            {!phaseUnlocked && !active ? (
-                              <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                            ) : (
-                              <Icon
-                                className={`h-3.5 w-3.5 shrink-0 ${isGen || active ? "" : "text-slate-300"}`}
-                              />
-                            )}
-                            <TruncatedTooltipText
-                              text={t(`workspace.${d}`, D.label)}
-                              className="text-left"
-                            />
-                          </button>
-                        );
-                      })}
+              {specsRootOpen && (
+                <div className="ml-4 border-l border-border pl-2">
+                  {specs.length === 0 && (
+                    <div className="px-2 py-1.5 text-[11px] italic text-slate-400">
+                      {t("workspace.generateFromSpecs", "Genera specs desde Especificaciones")}
                     </div>
                   )}
+                  {specs.map((s) => {
+                    const open = openSpecs[s.id] ?? false;
+                    return (
+                      <div key={s.id} className="mt-0.5">
+                        <button
+                          onClick={() => setOpenSpecs((prev) => ({ ...prev, [s.id]: !open }))}
+                          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-[13px] text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                        >
+                          {open ? (
+                            <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
+                          )}
+                          <Box className="h-3 w-3 shrink-0 text-violet-500" />
+                          <TruncatedTooltipText text={specDisplayName(s)} className="text-left" />
+                        </button>
+                        {open && (
+                          <div className="ml-4 border-l border-border pl-2">
+                            {userFacingSpecDocs.map((specDoc) => {
+                              const D = DOCS[specDoc];
+                              const Icon = D.icon;
+                              const active = isActive(s.id, specDoc);
+                              const isGen = generatedLoaded && !!generated[docKey(s.id, specDoc)];
+                              const specUnlocked = isSpecOrderUnlocked(
+                                specs,
+                                generated,
+                                generatedLoaded,
+                                s.id,
+                                strictSpecOrder,
+                              );
+                              const phaseUnlocked = isSpecPhaseUnlocked(s.id, specDoc);
+                              return (
+                                <button
+                                  key={specDoc}
+                                  onClick={() =>
+                                    phaseUnlocked && !disabled && onPick(s.id, specDoc)
+                                  }
+                                  disabled={disabled || !phaseUnlocked}
+                                  title={
+                                    !specUnlocked
+                                      ? t("apiErrors.spec_out_of_order")
+                                      : !phaseUnlocked
+                                        ? t("workspace.completePreviousPhaseFirst")
+                                        : undefined
+                                  }
+                                  className={`flex w-full items-center gap-2 rounded-md px-2 py-1 text-[12.5px] transition-colors ${
+                                    active
+                                      ? "bg-indigo-50 text-indigo-700 font-medium"
+                                      : !phaseUnlocked
+                                        ? "cursor-not-allowed text-slate-400 opacity-60"
+                                        : isGen
+                                          ? "text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-700"
+                                          : "text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                                  }`}
+                                >
+                                  {!phaseUnlocked && !active ? (
+                                    <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                                  ) : (
+                                    <Icon
+                                      className={`h-3.5 w-3.5 shrink-0 ${isGen || active ? "" : "text-slate-300"}`}
+                                    />
+                                  )}
+                                  <TruncatedTooltipText
+                                    text={t(`workspace.${specDoc}`, D.label)}
+                                    className="text-left"
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+              )}
+            </div>
+          );
+        }
+
+        const D = DOCS[d];
+        const Icon = D?.icon ?? Layers;
+        const labelKey = d === "brief" ? "discovery" : d;
+        const activeCls = globalItemClasses[d] ?? "bg-indigo-50 text-indigo-700 font-medium";
+        const idleCls =
+          globalHoverClasses[d] ?? "text-slate-600 hover:bg-indigo-50/80 hover:text-indigo-700";
+
+        return (
+          <button
+            key={d}
+            onClick={() => !disabled && onPick(null, d)}
+            disabled={disabled}
+            className={`mt-0.5 first:mt-0 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[13px] transition-colors ${
+              disabled ? disabledCls : isActive(null, d) ? activeCls : idleCls
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            <TruncatedTooltipText
+              text={t(`workspace.${labelKey}`, D?.label ?? d)}
+              className="text-left"
+            />
+          </button>
+        );
+      })}
 
       {disabled && (
         <div className="mt-3 mx-1 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2">

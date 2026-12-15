@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 from app.core.errors import http_error
 from app.core.limiter import rate_limit
 from app.db.session import get_sync_session
+from app.modules.agents.sdd_workflow_catalog import validate_phase_scope
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.github.service import GitHubService
 from app.modules.projects.guards import get_authorized_project
@@ -175,6 +176,7 @@ def get_document(
     """Get a document."""
     if doc_key in HIDDEN_DOCUMENT_KEYS:
         raise http_error("document_not_found", status_code=404)
+    validate_phase_scope(doc_key, spec_id)
     _assert_project_accessible(project_id)
     project_uuid = project.id
     spec_uuid = uuid.UUID(spec_id) if spec_id else None
@@ -202,6 +204,7 @@ def _validate_document_write_access(project_id: str, doc_key: str, spec_id: str 
         raise http_error("document_not_found", status_code=404)
     if normalized_key == "steering":
         raise http_error("steering_read_only", status_code=403)
+    validate_phase_scope(normalized_key, spec_id)
     _assert_project_accessible(project_id)
     _assert_doc_writable(project_id, spec_id)
     if normalized_key == "specs" and spec_id is None:

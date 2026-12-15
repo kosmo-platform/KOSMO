@@ -30,7 +30,10 @@ from app.modules.agents.schemas import (
     GenerateRequest,
     SddWorkflowCatalogResponse,
 )
-from app.modules.agents.sdd_workflow_catalog import get_sdd_workflow_catalog_payload
+from app.modules.agents.sdd_workflow_catalog import (
+    get_sdd_workflow_catalog_payload,
+    validate_phase_scope,
+)
 from app.modules.agents.service import (
     PhaseExecutionContext,
     ProposalStatusConflictError,
@@ -103,12 +106,14 @@ async def generate_phase_stream(
     generation. Routes to discovery or specs agent based on doc_key."""
 
     doc_key = body.doc_key if body else "brief"
+    spec_id = body.spec_id if body else None
 
     if doc_key == "code":
         raise HTTPException(
             status_code=400,
             detail="La fase Code usa el endpoint de codegen: POST /codegen/projects/{project_id}/generate/stream",
         )
+    validate_phase_scope(doc_key, spec_id)
 
     # Guard de integridad codegen: mientras haya un run activo en el proyecto,
     # las fases globales se bloquean; las de spec solo si está implementada/en
@@ -116,7 +121,7 @@ async def generate_phase_stream(
     await asyncio.to_thread(
         _assert_phase_writable,
         project_id,
-        body.spec_id if body else None,
+        spec_id,
     )
 
     # Load user config without blocking the event loop
@@ -371,6 +376,8 @@ def project_phase_chat(
     _project=Depends(get_authorized_project),
 ):
     """Endpoint for in-context chat assistant per phase. Analyzes user request and returns proposal if applicable."""
+    phase_or_document_key = body.doc_key if body and body.doc_key else "discovery"
+    validate_phase_scope(phase_or_document_key, body.spec_id if body else None)
     if body and body.spec_id:
         _assert_phase_writable(project_id, body.spec_id)
     keys = ApiKeysService().get_keys(current_user.id)
@@ -378,8 +385,6 @@ def project_phase_chat(
         current_user.id,
         project_id,
     )
-
-    phase_or_document_key = body.doc_key if body and body.doc_key else "discovery"
     slot_prefix = to_agent_slot_stage_key(phase_or_document_key)
     slot_key = f"{slot_prefix}.creator"
     chat_slot = configs.get("chat", {})
@@ -523,6 +528,8 @@ async def project_phase_chat_stream(
     _project=Depends(get_authorized_project),
 ):
     """SSE streaming endpoint for in-context chat assistant per phase. Streams real-time chunks and completes with proposal."""
+    phase_or_document_key = body.doc_key if body and body.doc_key else "discovery"
+    validate_phase_scope(phase_or_document_key, body.spec_id if body else None)
     if body and body.spec_id:
         await asyncio.to_thread(
             _assert_phase_writable,
@@ -535,8 +542,6 @@ async def project_phase_chat_stream(
         current_user.id,
         project_id,
     )
-
-    phase_or_document_key = body.doc_key if body and body.doc_key else "discovery"
     slot_prefix = to_agent_slot_stage_key(phase_or_document_key)
     slot_key = f"{slot_prefix}.creator"
     chat_slot = configs.get("chat", {})

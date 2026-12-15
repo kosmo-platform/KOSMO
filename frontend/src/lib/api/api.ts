@@ -895,10 +895,7 @@ export type SddPhaseDefinition = {
   scope: "project_global" | "per_specification";
   order: number;
   visibility: "user_facing" | "headless_codegen" | "internal_legacy";
-  depends_on_phase_ids: string[];
   supported_quality_gates: SddQualityGatesSupport;
-  supports_chat: boolean;
-  supports_ai_generation: boolean;
   supports_translation: boolean;
   short_indicator: string;
 };
@@ -906,10 +903,7 @@ export type SddPhaseDefinition = {
 export type AgentSlotDefinition = {
   slot_key: string;
   phase_id: string;
-  slot_role: "creator" | "reviewer" | "assistant" | "translator" | "code_generator";
-  visibility: "user_facing" | "headless_codegen" | "internal_legacy";
   required_for_workspace_readiness: boolean;
-  uses_opencode_catalog: boolean;
 };
 
 export type SddWorkflowCatalog = {

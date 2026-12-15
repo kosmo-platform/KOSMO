@@ -168,7 +168,7 @@ class DesignStreamTests(unittest.IsolatedAsyncioTestCase):
         stack.enter_context(patch.object(router, "run_design_agent", worker))
         request = SimpleNamespace(is_disconnected=unittest.mock.AsyncMock(return_value=False))
         return await router.generate_phase_stream.__wrapped__(
-            "project", request, GenerateRequest(doc_key="design", provider="deepseek", model="deepseek-flash"),
+            "project", request, GenerateRequest(doc_key="design", spec_id="spec-1", provider="deepseek", model="deepseek-flash"),
             CurrentUser(id="user", email=None, access_token="token"), None,
         )
 
