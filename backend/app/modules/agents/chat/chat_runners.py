@@ -3,12 +3,12 @@ import contextlib
 import json
 import logging
 import re
-import sys
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.modules.agents.chat.chat_helpers import (
     _format_specs_summary,
+    _get_conversation_history_messages,
     _load_design_chat_system,
     _load_discovery_chat_system,
     _load_overview_chat_system,
@@ -20,120 +20,41 @@ from app.modules.agents.chat.chat_helpers import (
     normalize_parsed_chat_result,
     parse_llm_json,
 )
-from app.modules.agents.chat.chat_helpers import (
-    _get_conversation_history_messages as _raw_get_conversation_history_messages,
-)
-from app.modules.agents.chat.chat_persistence import (
-    save_chat_message_to_db as _raw_save_chat_message_to_db,
-)
+from app.modules.agents.chat.chat_persistence import save_chat_message_to_db
 from app.modules.agents.chat.progress import progress_message
 from app.modules.agents.common.content_sanitizers import (
     extract_response_text,
     sanitize_brief_content,
 )
 from app.modules.agents.common.document_language import project_document_model
-from app.modules.agents.common.model_factory import get_chat_model as _raw_resolve_model
+from app.modules.agents.common.model_factory import get_chat_model as _resolve_model
 from app.modules.agents.common.persistence_helpers import (
-    read_brief_document as _raw_read_brief_from_db,
+    read_brief_document as _read_brief_from_db,
 )
 from app.modules.agents.common.persistence_helpers import (
-    read_design_document as _raw_read_design_from_db,
+    read_design_document as _read_design_from_db,
 )
 from app.modules.agents.common.persistence_helpers import (
-    read_overview_document as _raw_read_overview_from_db,
+    read_overview_document as _read_overview_from_db,
 )
 from app.modules.agents.common.persistence_helpers import (
-    read_project_info as _raw_read_project_info_from_db,
+    read_project_info as _read_project_info_from_db,
 )
 from app.modules.agents.common.persistence_helpers import (
-    read_requirements_document as _raw_read_requirements_from_db,
+    read_requirements_document as _read_requirements_from_db,
 )
 from app.modules.agents.common.persistence_helpers import (
-    read_roadmap_document as _raw_read_roadmap_from_db,
+    read_roadmap_document as _read_roadmap_from_db,
 )
 from app.modules.agents.common.persistence_helpers import (
-    read_spec_info as _raw_read_spec_info_from_db,
+    read_spec_info as _read_spec_info_from_db,
 )
 from app.modules.agents.common.persistence_helpers import (
-    read_specs_list as _raw_read_specs_from_db,
+    read_specs_list as _read_specs_from_db,
 )
 from app.modules.agents.llm_errors import normalize_llm_error
 from app.modules.agents.token_tracking_service import TokenUsageLoggerCallback
-from app.modules.agents.tools import DEFAULT_STEERING
-from app.modules.agents.tools import _read_document as _raw_read_document
-
-
-def _resolve_model(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_resolve_model", _raw_resolve_model) if svc else _raw_resolve_model
-    return fn(*args, **kwargs)
-
-
-def _read_brief_from_db(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_read_brief_from_db", _raw_read_brief_from_db) if svc else _raw_read_brief_from_db
-    return fn(*args, **kwargs)
-
-
-def _read_roadmap_from_db(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_read_roadmap_from_db", _raw_read_roadmap_from_db) if svc else _raw_read_roadmap_from_db
-    return fn(*args, **kwargs)
-
-
-def _read_overview_from_db(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_read_overview_from_db", _raw_read_overview_from_db) if svc else _raw_read_overview_from_db
-    return fn(*args, **kwargs)
-
-
-def _read_requirements_from_db(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_read_requirements_from_db", _raw_read_requirements_from_db) if svc else _raw_read_requirements_from_db
-    return fn(*args, **kwargs)
-
-
-def _read_design_from_db(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_read_design_from_db", _raw_read_design_from_db) if svc else _raw_read_design_from_db
-    return fn(*args, **kwargs)
-
-
-def _read_spec_info_from_db(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_read_spec_info_from_db", _raw_read_spec_info_from_db) if svc else _raw_read_spec_info_from_db
-    return fn(*args, **kwargs)
-
-
-def _read_specs_from_db(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_read_specs_from_db", _raw_read_specs_from_db) if svc else _raw_read_specs_from_db
-    return fn(*args, **kwargs)
-
-
-def _read_project_info_from_db(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_read_project_info_from_db", _raw_read_project_info_from_db) if svc else _raw_read_project_info_from_db
-    return fn(*args, **kwargs)
-
-
-def _read_document(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_read_document", _raw_read_document) if svc else _raw_read_document
-    return fn(*args, **kwargs)
-
-
-def _get_conversation_history_messages(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_get_conversation_history_messages", _raw_get_conversation_history_messages) if svc else _raw_get_conversation_history_messages
-    return fn(*args, **kwargs)
-
-
-def save_chat_message_to_db(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "save_chat_message_to_db", _raw_save_chat_message_to_db) if svc else _raw_save_chat_message_to_db
-    return fn(*args, **kwargs)
-
+from app.modules.agents.tools import DEFAULT_STEERING, _read_document
 
 logger = logging.getLogger(__name__)
 

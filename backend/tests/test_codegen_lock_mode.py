@@ -79,8 +79,10 @@ def test_router_assert_doc_writable_raises_http_423_when_blocking():
 
 
 def test_strict_spec_order_blocks_overview_and_chat_of_later_specs():
-    from app.modules.agents.router import _assert_phase_writable
+    from app.modules.agents.service import AgentsService
     from app.modules.quality_gates.router import _assert_apply_writable
+
+    _assert_phase_writable = AgentsService.assert_phase_writable
 
     specs = [
         {"id": "spec-1", "name": "Spec 1", "position": 0, "dependencies": []},

@@ -1,6 +1,6 @@
 # `app/modules/agents/runners/` — Ejecutores por Fase SDD
 
-Centraliza la ejecución de cada fase SDD invocada a través de la fachada `agents/service.py`.
+Centraliza la ejecución de cada fase SDD invocada a través de `AgentsService` (`agents/service.py`).
 
 ## Modos de Ejecución
 - **LangGraph Creador ↔ Extensor ↔ Revisor (`common/phase_graph.py`, máx. 3 iteraciones):**

@@ -7,21 +7,22 @@ from unittest.mock import MagicMock, patch
 
 from langchain_core.messages import AIMessageChunk
 
-from app.modules.agents import service
-from app.modules.agents.llm_errors import normalize_llm_error
-from app.modules.agents.prompts.roadmap_prompts import build_roadmap_prompt_messages
-from app.modules.agents.service import (
+from app.modules.agents.chat.chat_helpers import (
     _load_design_chat_system,
     _load_discovery_chat_system,
     _load_overview_chat_system,
     _load_requirements_chat_system,
     _load_roadmap_chat_system,
     _load_specs_chat_system,
-    run_design_agent,
-    run_discovery_agent,
-    run_roadmap_agent,
-    run_specs_agent,
 )
+from app.modules.agents.common.execution_context import PhaseExecutionContext
+from app.modules.agents.llm_errors import normalize_llm_error
+from app.modules.agents.prompts.roadmap_prompts import build_roadmap_prompt_messages
+from app.modules.agents.runners import design_runner
+from app.modules.agents.runners.design_runner import run_design_agent
+from app.modules.agents.runners.discovery_runner import run_discovery_agent
+from app.modules.agents.runners.roadmap_runner import run_roadmap_agent
+from app.modules.agents.runners.specs_runner import run_specs_agent
 
 
 class TestAgentsDynamicAnalysis(unittest.TestCase):
@@ -56,13 +57,16 @@ class TestAgentsDynamicAnalysis(unittest.TestCase):
 
         events = []
         result = run_discovery_agent(
-            project_id="00000000-0000-0000-0000-000000000001",
-            user_id="user_test",
-            access_token="tok_test",
-            api_key="sk-test",
-            provider="openai",
-            model_name="gpt-4o",
-            event_callback=lambda ev: events.append(ev),
+            PhaseExecutionContext(
+                project_id="00000000-0000-0000-0000-000000000001",
+                user_id="user_test",
+                access_token="tok_test",
+                api_key="sk-test",
+                provider="openai",
+                model_name="gpt-4o",
+                evaluation_listener=lambda ev: events.append(ev),
+                status_listener=lambda ev: events.append(ev),
+            )
         )
 
         self.assertIn("content", result)
@@ -96,12 +100,14 @@ class TestAgentsDynamicAnalysis(unittest.TestCase):
         mock_read_specs.return_value = mock_specs
 
         result = run_specs_agent(
-            project_id="00000000-0000-0000-0000-000000000001",
-            user_id="user_test",
-            access_token="tok_test",
-            api_key="sk-test",
-            provider="openai",
-            model_name="gpt-4o",
+            PhaseExecutionContext(
+                project_id="00000000-0000-0000-0000-000000000001",
+                user_id="user_test",
+                access_token="tok_test",
+                api_key="sk-test",
+                provider="openai",
+                model_name="gpt-4o",
+            )
         )
 
         self.assertIn("specs", result, "Router SSE requires 'specs' key")
@@ -109,11 +115,11 @@ class TestAgentsDynamicAnalysis(unittest.TestCase):
         self.assertEqual(len(result["specs"]), 2)
         self.assertEqual(result["specs"][0]["name"], "Gestión de Citas")
 
-    @patch.object(service, "_resolve_model")
-    @patch.object(service, "fetch_accumulated_project_context")
-    @patch.object(service, "_read_spec_info_from_db")
-    @patch.object(service, "_read_document")
-    @patch.object(service, "save_design_artifacts")
+    @patch.object(design_runner, "_resolve_model")
+    @patch.object(design_runner, "fetch_accumulated_project_context")
+    @patch.object(design_runner, "_read_spec_info_from_db")
+    @patch.object(design_runner, "_read_document")
+    @patch.object(design_runner, "save_design_artifacts")
     def test_run_design_agent_dynamic_file_extraction(
         self, mock_save, mock_read_doc, mock_spec, mock_accum, mock_model_fact
     ):
@@ -144,13 +150,15 @@ class TestAgentsDynamicAnalysis(unittest.TestCase):
         mock_model_fact.return_value = mock_model
 
         result = run_design_agent(
-            project_id="00000000-0000-0000-0000-000000000001",
-            user_id="user_test",
-            access_token="tok_test",
-            api_key="sk-test",
-            provider="openai",
-            model_name="gpt-4o",
-            spec_id="00000000-0000-0000-0000-000000000002",
+            PhaseExecutionContext(
+                project_id="00000000-0000-0000-0000-000000000001",
+                user_id="user_test",
+                access_token="tok_test",
+                api_key="sk-test",
+                provider="openai",
+                model_name="gpt-4o",
+                spec_id="00000000-0000-0000-0000-000000000002",
+            )
         )
 
         self.assertIn("content", result)
@@ -222,13 +230,15 @@ class TestAgentsDynamicAnalysis(unittest.TestCase):
 
         events = []
         result = run_roadmap_agent(
-            project_id="00000000-0000-0000-0000-000000000001",
-            user_id="user_test",
-            access_token="tok_test",
-            api_key="sk-ant-test",
-            provider="anthropic",
-            model_name="claude-haiku-4-5",
-            status_listener=lambda msg: events.append(msg),
+            PhaseExecutionContext(
+                project_id="00000000-0000-0000-0000-000000000001",
+                user_id="user_test",
+                access_token="tok_test",
+                api_key="sk-ant-test",
+                provider="anthropic",
+                model_name="claude-haiku-4-5",
+                status_listener=lambda msg: events.append(msg),
+            )
         )
 
         self.assertIn("content", result)

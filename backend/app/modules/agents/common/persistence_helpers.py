@@ -1,6 +1,5 @@
 import logging
 import re
-import sys
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -10,22 +9,8 @@ from sqlalchemy import select
 
 from app.db.session import get_sync_session
 from app.modules.agents.common.content_sanitizers import sanitize_brief_text
-from app.modules.agents.tools import _read_document as _raw_read_document
-from app.modules.agents.tools import _save_document as _raw_save_document
+from app.modules.agents.tools import _read_document, _save_document
 from app.modules.projects.models import Document, Project, Spec, SpecDependency
-
-
-def _read_document(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_read_document", _raw_read_document) if svc else _raw_read_document
-    return fn(*args, **kwargs)
-
-
-def _save_document(*args, **kwargs):
-    svc = sys.modules.get("app.modules.agents.service")
-    fn = getattr(svc, "_save_document", _raw_save_document) if svc else _raw_save_document
-    return fn(*args, **kwargs)
-
 
 logger = logging.getLogger(__name__)
 
@@ -238,14 +223,4 @@ def save_phase_document(project_id: str, doc_key: str, content: str, spec_id: st
     except Exception as error:
         logger.error("[save_phase_document] Error saving %s: %s", doc_key, error)
         raise
-
-
-_read_project_info_from_db = read_project_info
-_read_brief_from_db = read_brief_document
-_read_roadmap_from_db = read_roadmap_document
-_read_overview_from_db = read_overview_document
-_read_requirements_from_db = read_requirements_document
-_read_design_from_db = read_design_document
-_read_spec_info_from_db = read_spec_info
-_read_specs_from_db = read_specs_list
 

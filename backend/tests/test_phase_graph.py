@@ -314,10 +314,10 @@ class TestPhaseGraph(unittest.TestCase):
         from app.modules.agents.prompts.templates import DISCOVERY_RUBRIC
         from app.modules.quality_gates.utils import CANONICAL_PHASE_RULES
 
-        router_src = (
-            Path(__file__).resolve().parent.parent / "app" / "modules" / "agents" / "router.py"
+        service_src = (
+            Path(__file__).resolve().parent.parent / "app" / "modules" / "agents" / "service.py"
         ).read_text(encoding="utf-8")
-        self.assertIn("rev_rubric = DEFAULT_RUBRICS.get(phase_or_document_key)", router_src)
+        self.assertIn("DEFAULT_RUBRICS.get(prepared.phase_key)", service_src)
 
         msgs = build_discovery_prompt_messages({"name": "LibrosShare", "description": "Intercambio de libros"})
         human = msgs[-1].content

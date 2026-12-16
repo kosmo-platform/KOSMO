@@ -20,7 +20,7 @@ Adicionalmente, el módulo proporciona el asistente conversacional interactivo p
 ```
 app/modules/agents/
 ├── router.py                    # Endpoints FastAPI y streaming SSE
-├── service.py                   # Fachada de re-exportación (delega en runners/ y chat/)
+├── service.py                   # AgentsService (orquestación de fases, chat y registros PHASE_RUNNERS/CHAT_RUNNERS)
 ├── schemas.py                   # Contratos Pydantic de peticiones y propuestas de fases
 ├── system_prompts.py            # Prompts de sistema por fase (sin tool-calling)
 ├── llm_errors.py                # Normalización de errores de proveedores IA
@@ -43,7 +43,7 @@ app/modules/agents/
 ## Descripción Detallada por Archivo
 
 ### 1. `service.py` y `runners/` (Orquestación de Fases)
-- **`service.py`** es una fachada de re-exportación; la lógica real vive en `runners/*_runner.py`, `prompts/*_prompts.py` y `common/`.
+- **`service.py` (`AgentsService`)** centraliza la resolución de runners vía registros declarativos (`PHASE_RUNNERS` y `CHAT_RUNNERS`), credenciales (`ApiKeysService` + `AgentConfigService`), construcción de `PhaseExecutionContext`, guard de `CodegenLock` (`assert_phase_writable`) y persistencia del chat contextual; la lógica de ejecución por fase vive en `runners/*_runner.py`, `prompts/*_prompts.py` y `common/`.
 - **Dos modos de ejecución según fase:**
   - **LangGraph Creador ↔ Extensor ↔ Revisor (`common/phase_graph.py`, `max_iterations=3`):** usado por 5 fases (**`discovery`**, **`roadmap`**, **`overview`**, **`requirements`**, **`tasks`**) con recuperación automática de truncamiento (`draft_extender`) y auditoría estructurada LLM (`quality_auditor`).
   - **1-Turno + Validación Real + Resumen SSE:** usado por **`specs_runner.py`** (detectando truncamiento antes de parsear JSON) y **`design_runner.py`** (`design_generation.py` + `validate_design_artifacts`), emitiendo tarjetas de resumen SSE vía `fast_path_evaluators.py`.
@@ -53,8 +53,8 @@ app/modules/agents/
 ### 2. `router.py` (Transporte HTTP y Streaming SSE)
 - Expone el endpoint de streaming:
   `POST /agents/projects/{project_id}/generate/stream`
-- **Control de Bloqueo e Integridad**: Valida mediante `_assert_phase_writable` (`app/modules/codegen/lock.py` + `locked_error_to_http_exception`, **HTTP 423** o **409**) tanto en `POST /generate/stream` como en `POST /chat` y `POST /chat/stream` (cuando reciben `spec_id`) que el proyecto no esté en ejecución activa ni viole `CODEGEN_STRICT_SPEC_ORDER`.
-- **Resolución de Configuración**: Obtiene claves API de `ApiKeysService` y configuraciones por proyecto/globales de `AgentConfigService` (incluyendo el slot dedicado `chat` en `DEFAULT_CONFIGS` y el fallback `DEFAULT_RUBRICS` cuando no hay rúbrica personalizada en `AgentConfig`).
+- **Control de Bloqueo e Integridad**: Valida `validate_phase_scope` y delega en `AgentsService.assert_phase_writable` (`app/modules/codegen/lock.py` + `locked_error_to_http_exception`, **HTTP 423** o **409**) tanto en `POST /generate/stream` como en `POST /chat` y `POST /chat/stream` (cuando reciben `spec_id`) que el proyecto no esté en ejecución activa ni viole `CODEGEN_STRICT_SPEC_ORDER`.
+- **Resolución de Configuración**: Delegada en `AgentsService.prepare_phase_generation` y `AgentsService.resolve_chat_credentials` (`ApiKeysService` + `AgentConfigService` + fallback `DEFAULT_RUBRICS`).
 - **Canal de Eventos SSE**:
   - Emite eventos `thinking` en tiempo real informando al usuario de cada paso (`Paso 1: Pre-cargando contexto...`, `Paso 2: Generando...`, `Paso 3: Persistiendo...`, `Paso 4: Validación aprobada...`).
   - Emite eventos `rubric_evaluation` con los criterios satisfechos.
@@ -127,7 +127,7 @@ flowchart TD
    - *Prevención:* Todos los endpoints en `router.py` inyectan `_authorized_project=Depends(get_authorized_project)`. Si el proyecto no pertenece a `current_user.id`, el sistema aborta de inmediato con `HTTP 404 Not Found`.
 2. **Autorización en Aplicación de Propuestas de Chat:**
    - *Amenaza:* Manipulación no autorizada del estado de una propuesta (`applied` / `discarded`) en mensajes de chat (`/chat-messages/{message_id}/status`).
-   - *Prevención:* `service.py` (`update_chat_message_proposal_status`) realiza un join relacional verificando que el mensaje pertenezca a un proyecto cuyo `owner_id` coincida con el `user_id` autenticado. Mensajes ajenos retornan `None` desencadenando un error 404.
+   - *Prevención:* `AgentsService.update_proposal_status` (`chat/chat_persistence.py`: `update_chat_message_proposal_status`) realiza un join relacional verificando que el mensaje pertenezca a un proyecto cuyo `owner_id` coincida con el `user_id` autenticado. Mensajes ajenos retornan `None` desencadenando un error 404.
 3. **Control de Abuso y Consumo de Tokens (Rate Limiting):**
    - *Amenaza:* Agotamiento de cuotas de tokens de LLM y sobrecarga de procesamiento concurrente.
    - *Prevención:*

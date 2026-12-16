@@ -3,8 +3,10 @@ import logging
 import threading
 import time
 
-from app.modules.agents import service
-from app.modules.agents.common.content_sanitizers import extract_response_text
+from app.modules.agents.common.content_sanitizers import (
+    _extract_design_artifacts,
+    extract_response_text,
+)
 from app.modules.agents.common.execution_context import (
     PhaseExecutionContext,
     create_phase_token_tracker,
@@ -13,20 +15,33 @@ from app.modules.agents.common.fast_path_evaluators import (
     build_design_verification_summary,
     serialize_evaluation,
 )
+from app.modules.agents.common.model_factory import get_chat_model as _resolve_model
 from app.modules.agents.common.notification_helpers import report_evaluation, report_progress
+from app.modules.agents.common.persistence_helpers import read_spec_info as _read_spec_info_from_db
 from app.modules.agents.common.phase_messages import DesignPhaseMessages
+from app.modules.agents.design_generation import (
+    DESIGN_TIMEOUT_SECONDS,
+    check_generation_active,
+    save_design_artifacts,
+    stream_design_output,
+    validate_design_artifacts,
+)
 from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
 from app.modules.agents.prompts.design_prompts import build_design_prompt_messages
-from app.modules.agents.tools import DEFAULT_STEERING
+from app.modules.agents.tools import (
+    DEFAULT_STEERING,
+    _read_document,
+    fetch_accumulated_project_context,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def run_design_agent(context: PhaseExecutionContext) -> dict:
     cancelled = context.cancelled or threading.Event()
-    deadline = context.deadline or (time.monotonic() + service.DESIGN_TIMEOUT_SECONDS)
+    deadline = context.deadline or (time.monotonic() + DESIGN_TIMEOUT_SECONDS)
 
-    resolved_model = service._resolve_model(context.provider, context.model_name, context.api_key, timeout=60, max_retries=2)
+    resolved_model = _resolve_model(context.provider, context.model_name, context.api_key, timeout=60, max_retries=2)
     token_tracker = create_phase_token_tracker(context, stage=DesignPhaseMessages.STAGE, agent_role=DesignPhaseMessages.ROLE)
 
     report_progress(context.status_listener, "Paso 1: Pre-cargando contexto de arquitectura, Steering y spec...")
@@ -38,15 +53,15 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
 
     try:
         if context.spec_id:
-            spec_info = service._read_spec_info_from_db(context.project_id, context.spec_id) or {}
-            reqs_text = service._read_document(context.project_id, "requirements", context.spec_id) or ""
-            overview_text = service._read_document(context.project_id, "overview", context.spec_id) or ""
+            spec_info = _read_spec_info_from_db(context.project_id, context.spec_id) or {}
+            reqs_text = _read_document(context.project_id, "requirements", context.spec_id) or ""
+            overview_text = _read_document(context.project_id, "overview", context.spec_id) or ""
 
-        st_val = service._read_document(context.project_id, "steering", None)
+        st_val = _read_document(context.project_id, "steering", None)
         if st_val:
             steering_text = st_val
 
-        accumulated_context = service.fetch_accumulated_project_context(
+        accumulated_context = fetch_accumulated_project_context(
             context.project_id, current_spec_id=context.spec_id
         )
     except Exception as e:
@@ -65,12 +80,12 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
     )
 
     try:
-        service.check_generation_active(cancelled, deadline)
+        check_generation_active(cancelled, deadline)
         status_fn = (lambda msg: report_progress(context.status_listener, msg)) if context.status_listener else None
-        model_response = asyncio.run(service.stream_design_output(
+        model_response = asyncio.run(stream_design_output(
             resolved_model, prompt_messages, [token_tracker], cancelled, deadline, status_fn,
         ))
-        service.check_generation_active(cancelled, deadline)
+        check_generation_active(cancelled, deadline)
         raw_content = extract_response_text(model_response)
     except (TimeoutError, RuntimeError):
         raise
@@ -84,12 +99,12 @@ def run_design_agent(context: PhaseExecutionContext) -> dict:
     if metadata.get("finish_reason") in ("length", "max_tokens") or metadata.get("stop_reason") == "max_tokens":
         raise ValueError("El modelo agotó el límite de salida y devolvió un diseño incompleto. Se conserva el diseño anterior.")
 
-    design_files, design_classes = service._extract_design_artifacts(raw_content)
-    service.validate_design_artifacts(design_files, design_classes)
-    service.check_generation_active(cancelled, deadline)
+    design_files, design_classes = _extract_design_artifacts(raw_content)
+    validate_design_artifacts(design_files, design_classes)
+    check_generation_active(cancelled, deadline)
 
     report_progress(context.status_listener, "Paso 3: Persistiendo artefactos de diseño (Árbol de Directorios y Diagrama de Clases)...")
-    service.save_design_artifacts(context.project_id, context.spec_id, design_files, design_classes)
+    save_design_artifacts(context.project_id, context.spec_id, design_files, design_classes)
 
     design_evaluation = build_design_verification_summary()
     report_evaluation(context.evaluation_listener, design_evaluation)

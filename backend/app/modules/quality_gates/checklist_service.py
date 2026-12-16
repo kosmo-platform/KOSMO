@@ -14,9 +14,10 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from sqlalchemy import desc, select
 
 from app.db.session import get_sync_session
+from app.modules.agents.chat.chat_helpers import _log_chat_token_usage
 from app.modules.agents.common.content_sanitizers import extract_response_text
 from app.modules.agents.common.document_language import project_document_model
-from app.modules.agents.service import _log_chat_token_usage, _resolve_model
+from app.modules.agents.common.model_factory import get_chat_model as _resolve_model
 from app.modules.projects.models import Document
 from app.modules.quality_gates.context_builder import build_quality_gates_context
 from app.modules.quality_gates.integration_persistence import (

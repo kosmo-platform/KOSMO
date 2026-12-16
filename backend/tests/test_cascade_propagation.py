@@ -296,12 +296,12 @@ class TestCascadePropagation(unittest.TestCase):
         # Confirm progress logs were emitted
         self.assertTrue(len(progress_logs) > 0)
 
-    @patch("app.modules.agents.service._resolve_model")
-    @patch("app.modules.agents.service._read_project_info_from_db")
-    @patch("app.modules.agents.service._read_brief_from_db")
-    @patch("app.modules.agents.service._read_roadmap_from_db")
-    @patch("app.modules.agents.service._get_conversation_history_messages")
-    @patch("app.modules.agents.service.save_chat_message_to_db")
+    @patch("app.modules.agents.chat.chat_runners._resolve_model")
+    @patch("app.modules.agents.chat.chat_runners._read_project_info_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_brief_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_roadmap_from_db")
+    @patch("app.modules.agents.chat.chat_runners._get_conversation_history_messages")
+    @patch("app.modules.agents.chat.chat_runners.save_chat_message_to_db")
     @patch("app.modules.agents.propagation.propagate_cascade")
     def test_stream_chat_agent_propagation_async(
         self,
@@ -314,7 +314,7 @@ class TestCascadePropagation(unittest.TestCase):
         mock_resolve,
     ):
         """Test stream_chat_agent runs asynchronously and executes propagate_cascade without errors."""
-        from app.modules.agents.service import stream_chat_agent
+        from app.modules.agents.chat.chat_runners import stream_chat_agent
 
         mock_proj_info.return_value = {"name": "Test Project"}
         mock_brief.return_value = "# Discovery Brief Content"

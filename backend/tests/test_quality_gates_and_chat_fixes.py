@@ -387,12 +387,15 @@ def test_chat_normalizes_non_dict_proposal_and_dedupes_trailing_user_msg(monkeyp
     assert normalized == {"reply_text": "Ok", "has_proposal": False, "proposal": None}
 
     # Verify router project_phase_chat never crashes when runner returns non-dict proposal
-    monkeypatch.setattr("app.modules.agents.router.ApiKeysService.get_keys", lambda *_a: {"openai": "sk-test"})
-    monkeypatch.setattr("app.modules.agents.router.AgentConfigService.get_or_default", lambda *_a: {})
-    monkeypatch.setattr("app.modules.agents.router.save_chat_message_to_db", lambda **_kw: {"id": "msg-123"})
+    monkeypatch.setattr("app.modules.agents.service.ApiKeysService.get_keys", lambda *_a: {"openai": "sk-test"})
+    monkeypatch.setattr("app.modules.agents.service.AgentConfigService.get_or_default", lambda *_a: {})
+    monkeypatch.setattr("app.modules.agents.service.save_chat_message_to_db", lambda **_kw: {"id": "msg-123"})
     monkeypatch.setattr(
-        "app.modules.agents.router.run_discovery_chat_agent",
-        lambda **_kw: {"reply_text": "Listo", "has_proposal": True, "proposal": "string-not-dict"},
+        "app.modules.agents.service.AgentsService.resolve_chat_runner",
+        lambda _phase: (
+            lambda **_kw: {"reply_text": "Listo", "has_proposal": True, "proposal": "string-not-dict"},
+            False,
+        ),
     )
     user = SimpleNamespace(id="u-1", access_token="tok")
     req = ChatRequest(doc_key="discovery", message="Cambia el título")

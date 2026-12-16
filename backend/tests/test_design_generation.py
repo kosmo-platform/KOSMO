@@ -14,14 +14,18 @@ from sqlalchemy import Column, MetaData, Table, Uuid, create_engine, event, sele
 from sqlalchemy.orm import Session
 
 import app.db.models  # noqa: F401 - register relationships for the isolated ORM test
-from app.modules.agents import router, service
+from app.modules.agents import router
+from app.modules.agents.common.content_sanitizers import _extract_design_artifacts
+from app.modules.agents.common.execution_context import PhaseExecutionContext
 from app.modules.agents.design_generation import (
     check_generation_active,
     save_design_artifacts,
     stream_design_output,
     validate_design_artifacts,
 )
+from app.modules.agents.runners import design_runner
 from app.modules.agents.schemas import GenerateRequest
+from app.modules.agents.service import AgentsService
 from app.modules.auth.dependencies import CurrentUser
 from app.modules.projects.models import Document
 
@@ -37,17 +41,29 @@ class DesignGenerationTests(unittest.TestCase):
     def run_agent(self, chunks, cancelled=None):
         statuses = []
         with ExitStack() as stack:
-            model = stack.enter_context(patch.object(service, "_resolve_model")).return_value
+            model = stack.enter_context(patch.object(design_runner, "_resolve_model")).return_value
             async def stream(*args, **kwargs):
                 for chunk in chunks:
                     yield chunk
             model.astream.side_effect = stream
-            stack.enter_context(patch.object(service, "_read_document", return_value="requirements"))
-            stack.enter_context(patch.object(service, "_read_spec_info_from_db", return_value={"name": "Workflow"}))
-            stack.enter_context(patch.object(service, "fetch_accumulated_project_context", return_value=""))
-            saved = stack.enter_context(patch.object(service, "save_design_artifacts"))
+            stack.enter_context(patch.object(design_runner, "_read_document", return_value="requirements"))
+            stack.enter_context(patch.object(design_runner, "_read_spec_info_from_db", return_value={"name": "Workflow"}))
+            stack.enter_context(patch.object(design_runner, "fetch_accumulated_project_context", return_value=""))
+            saved = stack.enter_context(patch.object(design_runner, "save_design_artifacts"))
             try:
-                result = service.run_design_agent("project", "user", "token", "test-key", "deepseek", "deepseek-flash", on_status=statuses.append, spec_id="spec", cancelled=cancelled)
+                result = design_runner.run_design_agent(
+                    PhaseExecutionContext(
+                        project_id="project",
+                        user_id="user",
+                        access_token="token",
+                        api_key="test-key",
+                        provider="deepseek",
+                        model_name="deepseek-flash",
+                        status_listener=statuses.append,
+                        spec_id="spec",
+                        cancelled=cancelled,
+                    )
+                )
                 return result, statuses, saved, model
             except Exception:
                 saved.assert_not_called()
@@ -86,7 +102,7 @@ class DesignGenerationTests(unittest.TestCase):
         for tree, content in (("", DIAGRAM), (TREE, json.dumps(model)), (TREE, '{"classes":[')):
             with self.subTest(content=content), self.assertRaises(ValueError):
                 validate_design_artifacts(tree, content)
-        files, _ = service._extract_design_artifacts(DIAGRAM)
+        files, _ = _extract_design_artifacts(DIAGRAM)
         self.assertEqual(files, "")
 
     def test_database_failure_rolls_back_both_artifacts(self):
@@ -162,10 +178,10 @@ class DesignStreamTests(unittest.IsolatedAsyncioTestCase):
     async def response(self, worker):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        stack.enter_context(patch.object(router, "_assert_phase_writable"))
-        stack.enter_context(patch.object(router.ApiKeysService, "get_keys", return_value={"deepseek": "test-key"}))
-        stack.enter_context(patch.object(router.AgentConfigService, "get_or_default", return_value={}))
-        stack.enter_context(patch.object(router, "run_design_agent", worker))
+        stack.enter_context(patch.object(AgentsService, "assert_phase_writable"))
+        stack.enter_context(patch("app.modules.agents.service.ApiKeysService.get_keys", return_value={"deepseek": "test-key"}))
+        stack.enter_context(patch("app.modules.agents.service.AgentConfigService.get_or_default", return_value={}))
+        stack.enter_context(patch.dict(AgentsService.PHASE_RUNNERS, {"design": (worker, "design.creator")}))
         request = SimpleNamespace(is_disconnected=unittest.mock.AsyncMock(return_value=False))
         return await router.generate_phase_stream.__wrapped__(
             "project", request, GenerateRequest(doc_key="design", spec_id="spec-1", provider="deepseek", model="deepseek-flash"),
@@ -175,13 +191,12 @@ class DesignStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_deadline_emits_error_and_cancels_worker(self):
         stopped = threading.Event()
 
-        def worker(*args):
-            cancelled = args[-1]
-            cancelled.wait(2)
+        def worker(context):
+            context.cancelled.wait(2)
             stopped.set()
             return {"content": "late response"}
 
-        with patch.object(router, "DESIGN_TIMEOUT_SECONDS", 0):
+        with patch("app.modules.agents.service.DESIGN_TIMEOUT_SECONDS", 0):
             response = await self.response(worker)
             events = [part async for part in response.body_iterator]
         self.assertTrue(any("event: error" in part for part in events))
@@ -192,8 +207,8 @@ class DesignStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_closing_stream_signals_cancellation(self):
         stopped = threading.Event()
 
-        def worker(*args):
-            if args[-1].wait(2):
+        def worker(context):
+            if context.cancelled.wait(2):
                 stopped.set()
             return {"content": "late response"}
 

@@ -18,7 +18,7 @@ from app.core.provider_catalog import (
 )
 from app.db.session import get_sync_session
 from app.modules.agents.models import AgentConfig
-from app.modules.agents.prompts import (
+from app.modules.agents.prompts.templates import (
     DESIGN_CREATOR_TEMPLATE,
     DESIGN_RUBRIC,
     DISCOVERY_CREATOR_TEMPLATE,

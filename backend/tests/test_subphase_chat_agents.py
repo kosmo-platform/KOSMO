@@ -3,15 +3,18 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
-from app.modules.agents.propagation.schemas import DownstreamImpact
-from app.modules.agents.service import (
+from app.modules.agents.chat.chat_helpers import (
     _load_design_chat_system,
     _load_overview_chat_system,
     _load_requirements_chat_system,
+)
+from app.modules.agents.chat.chat_runners import (
     _read_design_from_db,
     run_design_chat_agent,
+    run_requirements_chat_agent,
     stream_chat_agent,
 )
+from app.modules.agents.propagation.schemas import DownstreamImpact
 
 
 class TestSubphaseChatAgents(unittest.TestCase):
@@ -38,7 +41,7 @@ class TestSubphaseChatAgents(unittest.TestCase):
         self.assertIn("Diseño", des_prompt)
         self.assertNotIn("ANTI-SYCOPHANCY", des_prompt)
 
-    @patch("app.modules.agents.service._read_document")
+    @patch("app.modules.agents.common.persistence_helpers._read_document")
     def test_read_design_from_db(self, mock_read_doc):
         """Verify _read_design_from_db queries the documents table correctly."""
         mock_read_doc.return_value = '{"classes": []}'
@@ -50,16 +53,16 @@ class TestSubphaseChatAgents(unittest.TestCase):
         # None spec_id returns None immediately
         self.assertIsNone(_read_design_from_db("proj_123", None))
 
-    @patch("app.modules.agents.service._resolve_model")
-    @patch("app.modules.agents.service._read_project_info_from_db")
-    @patch("app.modules.agents.service._read_brief_from_db")
-    @patch("app.modules.agents.service._read_roadmap_from_db")
-    @patch("app.modules.agents.service._read_specs_from_db")
-    @patch("app.modules.agents.service._read_spec_info_from_db")
-    @patch("app.modules.agents.service._read_overview_from_db")
-    @patch("app.modules.agents.service._read_requirements_from_db")
-    @patch("app.modules.agents.service._read_design_from_db")
-    @patch("app.modules.agents.service._get_conversation_history_messages")
+    @patch("app.modules.agents.chat.chat_runners._resolve_model")
+    @patch("app.modules.agents.chat.chat_runners._read_project_info_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_brief_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_roadmap_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_specs_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_spec_info_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_overview_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_requirements_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_design_from_db")
+    @patch("app.modules.agents.chat.chat_runners._get_conversation_history_messages")
     def test_run_design_chat_agent(
         self,
         mock_hist,
@@ -113,16 +116,16 @@ class TestSubphaseChatAgents(unittest.TestCase):
         self.assertEqual(res["proposal"]["spec_id"], "spec_1")
         self.assertEqual(res["downstream_impacts"], [])
 
-    @patch("app.modules.agents.service._resolve_model")
-    @patch("app.modules.agents.service._read_project_info_from_db")
-    @patch("app.modules.agents.service._read_brief_from_db")
-    @patch("app.modules.agents.service._read_roadmap_from_db")
-    @patch("app.modules.agents.service._read_specs_from_db")
-    @patch("app.modules.agents.service._read_spec_info_from_db")
-    @patch("app.modules.agents.service._read_overview_from_db")
-    @patch("app.modules.agents.service._read_requirements_from_db")
-    @patch("app.modules.agents.service._get_conversation_history_messages")
-    @patch("app.modules.agents.service.save_chat_message_to_db")
+    @patch("app.modules.agents.chat.chat_runners._resolve_model")
+    @patch("app.modules.agents.chat.chat_runners._read_project_info_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_brief_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_roadmap_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_specs_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_spec_info_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_overview_from_db")
+    @patch("app.modules.agents.chat.chat_runners._read_requirements_from_db")
+    @patch("app.modules.agents.chat.chat_runners._get_conversation_history_messages")
+    @patch("app.modules.agents.chat.chat_runners.save_chat_message_to_db")
     def test_stream_chat_agent_overview_and_requirements(
         self,
         mock_save,
@@ -228,8 +231,6 @@ class TestSubphaseChatAgents(unittest.TestCase):
     def test_requirements_chat_context_allows_field_refinement_without_immutable_fright(
         self, _mock_log, _mock_hist, _mock_req, _mock_ov, _mock_spec, _mock_specs, _mock_rm, _mock_br, _mock_proj, _mock_pdoc, mock_resolve
     ):
-        from app.modules.agents.service import run_requirements_chat_agent
-
         captured_messages = []
         mock_model = MagicMock()
 

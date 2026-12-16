@@ -482,6 +482,3 @@ def get_chat_model(
         lc_provider=lc_provider,
         init_kwargs=init_kwargs,
     )
-
-
-_resolve_model = get_chat_model

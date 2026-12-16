@@ -251,7 +251,7 @@ def clean_integrated_document(text: str, doc_key: str, original_content: str = "
 
     # 5. Phase-specific sanitization
     if norm_key == "brief":
-        from app.modules.agents.service import sanitize_brief_content
+        from app.modules.agents.common.content_sanitizers import sanitize_brief_content
 
         cleaned = sanitize_brief_content(cleaned) or cleaned
 

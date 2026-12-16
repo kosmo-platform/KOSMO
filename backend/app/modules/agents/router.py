@@ -1,6 +1,6 @@
 """FastAPI router for agent endpoints.
 
-POST /agents/projects/{id}/generate/stream  — SSE endpoint for discovery generation
+POST /agents/projects/{id}/generate/stream  — SSE endpoint for SDD phase generation
 GET  /agents/configs                         — Get agent configs (with defaults)
 PUT  /agents/configs/{slot_key}              — Save agent config for a slot
 """
@@ -16,12 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.core.external_services import SSE_STREAM_HEADERS, to_agent_slot_stage_key
+from app.core.external_services import SSE_STREAM_HEADERS
 from app.core.limiter import rate_limit
-from app.modules.agents.common.document_language import DOCUMENT_PHASES
-from app.modules.agents.config_service import DEFAULT_RUBRICS, AgentConfigService
-from app.modules.agents.credential_resolver import resolve_slot_provider_model_and_key
-from app.modules.agents.design_generation import DESIGN_TIMEOUT_SECONDS
 from app.modules.agents.llm_errors import LLMProviderError, normalize_llm_error
 from app.modules.agents.schemas import (
     AgentConfigRequest,
@@ -34,28 +30,7 @@ from app.modules.agents.sdd_workflow_catalog import (
     get_sdd_workflow_catalog_payload,
     validate_phase_scope,
 )
-from app.modules.agents.service import (
-    PhaseExecutionContext,
-    ProposalStatusConflictError,
-    get_chat_history_from_db,
-    run_design_agent,
-    run_design_chat_agent,
-    run_discovery_agent,
-    run_discovery_chat_agent,
-    run_overview_agent,
-    run_overview_chat_agent,
-    run_requirements_agent,
-    run_requirements_chat_agent,
-    run_roadmap_agent,
-    run_roadmap_chat_agent,
-    run_specs_agent,
-    run_specs_chat_agent,
-    run_tasks_agent,
-    save_chat_message_to_db,
-    stream_chat_agent,
-    update_chat_message_proposal_status,
-)
-from app.modules.api_keys.service import ApiKeysService
+from app.modules.agents.service import AgentsService
 from app.modules.auth.dependencies import CurrentUser, get_current_user
 from app.modules.projects.guards import assert_project_owner, get_authorized_project
 
@@ -65,32 +40,8 @@ logger = logging.getLogger(__name__)
 class UpdateMessageStatusRequest(BaseModel):
     status: str
 
+
 router = APIRouter(prefix="/agents", tags=["agents"])
-
-
-def _assert_phase_writable(project_id: str, spec_id: str | None) -> None:
-    """Guard de integridad codegen antes de arrancar una fase de generación.
-
-    Con un run de codegen activo en el proyecto: fases globales (brief/roadmap/specs/
-    steering) bloqueadas; fases de spec bloqueadas si la spec está implementada, en
-    curso o es upstream de la que se genera. Specs no generadas → permitido.
-
-    Además (CODEGEN_STRICT_SPEC_ORDER=true, default): las fases de una spec solo pueden
-    generarse cuando TODAS las specs anteriores están terminadas (spec-por-spec).
-    """
-    from app.modules.codegen.lock import CodegenLock, LockedError, locked_error_to_http_exception
-    from app.modules.codegen.service import CodegenService
-
-    try:
-        lock = CodegenLock(project_id)
-        lock.assert_doc_writable(spec_id, CodegenService.get_active_generation(project_id))
-        if spec_id:
-            lock.assert_phase_order(spec_id)
-    except LockedError as exc:
-        raise locked_error_to_http_exception(exc) from exc
-
-
-# ── SSE: Generate Discovery ─────────────────────────────────────
 
 
 @router.post("/projects/{project_id}/generate/stream")
@@ -102,9 +53,7 @@ async def generate_phase_stream(
     current_user: CurrentUser = Depends(get_current_user),
     _project=Depends(get_authorized_project),
 ):
-    """SSE endpoint that streams rubric evaluations in real time during
-    generation. Routes to discovery or specs agent based on doc_key."""
-
+    """SSE endpoint that streams rubric evaluations in real time during phase generation."""
     doc_key = body.doc_key if body else "brief"
     spec_id = body.spec_id if body else None
 
@@ -115,52 +64,16 @@ async def generate_phase_stream(
         )
     validate_phase_scope(doc_key, spec_id)
 
-    # Guard de integridad codegen: mientras haya un run activo en el proyecto,
-    # las fases globales se bloquean; las de spec solo si está implementada/en
-    # curso/es upstream. Fases de specs no generadas siguen permitidas.
-    await asyncio.to_thread(
-        _assert_phase_writable,
-        project_id,
-        spec_id,
-    )
+    await asyncio.to_thread(AgentsService.assert_phase_writable, project_id, spec_id)
 
-    # Load user config without blocking the event loop
-    keys = await asyncio.to_thread(ApiKeysService().get_keys, current_user.id)
-    configs = await asyncio.to_thread(
-        AgentConfigService().get_or_default,
-        current_user.id,
-        project_id,
-    )
-
-    # Choose agent function and config
-    if doc_key == "roadmap":
-        run_agent = run_roadmap_agent
-        slot_config = configs.get("roadmap.creator", {})
-    elif doc_key == "specs":
-        run_agent = run_specs_agent
-        slot_config = configs.get("specs.creator", {})
-    elif doc_key == "overview":
-        run_agent = run_overview_agent
-        slot_config = configs.get("overview.creator", {})
-    elif doc_key == "requirements":
-        run_agent = run_requirements_agent
-        slot_config = configs.get("requirements.creator", {})
-    elif doc_key == "design":
-        run_agent = run_design_agent
-        slot_config = configs.get("design.creator", {})
-    elif doc_key == "tasks":
-        run_agent = run_tasks_agent
-        slot_config = configs.get("tasks.creator", {})
-    else:
-        run_agent = run_discovery_agent
-        slot_config = configs.get("discovery.creator", {})
-
-    # Override provider/model from request body if provided
-    provider, model_name, api_key = resolve_slot_provider_model_and_key(
-        keys=keys,
-        slot_config=slot_config,
+    prepared = await asyncio.to_thread(
+        AgentsService.prepare_phase_generation,
+        project_id=project_id,
+        user_id=current_user.id,
+        doc_key=doc_key,
         requested_provider=body.provider if body and body.provider else None,
         requested_model=body.model if body and body.model else None,
+        project_language=getattr(_project, "content_language", "es") if _project else "es",
     )
 
     async def event_generator():
@@ -169,7 +82,6 @@ async def generate_phase_stream(
         cancelled = threading.Event()
 
         def on_eval(evaluation: dict):
-            """Called by RubricMiddleware in the worker thread. Thread-safe bridge to async."""
             if cancelled.is_set():
                 return
             loop.call_soon_threadsafe(
@@ -178,7 +90,6 @@ async def generate_phase_stream(
             )
 
         def publish_status_message(status_message: str):
-            """Called by agent to emit real-time status/thinking messages via SSE."""
             if cancelled.is_set():
                 return
             loop.call_soon_threadsafe(
@@ -187,78 +98,34 @@ async def generate_phase_stream(
             )
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-
-        phase_or_document_key = doc_key if doc_key != "brief" else "discovery"
-        reviewer_slot_config = configs.get(f"{phase_or_document_key}.reviewer", {})
-        configured_rev_provider = (reviewer_slot_config.get("provider") or "").strip()
-        if configured_rev_provider and keys.get(configured_rev_provider):
-            rev_provider = configured_rev_provider
-            rev_model = reviewer_slot_config.get("model") or model_name
-            rev_api_key = keys[configured_rev_provider]
-        else:
-            rev_provider = provider
-            rev_model = model_name
-            rev_api_key = api_key
-        rev_rubric = DEFAULT_RUBRICS.get(phase_or_document_key)
-
-        deadline = time.monotonic() + DESIGN_TIMEOUT_SECONDS
-        execution_context = PhaseExecutionContext(
+        execution_context = AgentsService.build_execution_context(
+            prepared=prepared,
             project_id=project_id,
             user_id=str(current_user.id),
             access_token=current_user.access_token,
-            api_key=api_key,
-            provider=provider,
-            model_name=model_name,
-            custom_template=None,
+            spec_id=spec_id,
             evaluation_listener=on_eval,
             status_listener=publish_status_message,
-            spec_id=body.spec_id if body else None,
             cancelled=cancelled,
-            deadline=deadline,
-            reviewer_provider=rev_provider,
-            reviewer_model=rev_model,
-            reviewer_api_key=rev_api_key,
-            reviewer_rubric=rev_rubric,
-            max_iterations=3,
-            content_language=_project.content_language if doc_key in DOCUMENT_PHASES else "es",
         )
-
-        if doc_key == "design":
-            future = loop.run_in_executor(
-                executor,
-                run_agent,
-                project_id,
-                current_user.id,
-                current_user.access_token,
-                api_key,
-                provider,
-                model_name,
-                None,
-                on_eval,
-                publish_status_message,
-                body.spec_id if body else None,
-                cancelled,
-            )
-        else:
-            future = loop.run_in_executor(
-                executor,
-                run_agent,
-                execution_context,
-            )
+        future = loop.run_in_executor(executor, prepared.run_agent, execution_context)
 
         try:
             yield ": connected\n\n"
             while not future.done():
                 if await request.is_disconnected():
                     return
-                if doc_key == "design" and time.monotonic() >= deadline:
+                if doc_key == "design" and execution_context.deadline and time.monotonic() >= execution_context.deadline:
                     cancelled.set()
-                    raise TimeoutError("El proveedor tardó más de 3 minutos. Se conserva el diseño anterior; vuelve a intentar o cambia de modelo.")
+                    raise TimeoutError(
+                        "El proveedor tardó más de 3 minutos. Se conserva el diseño anterior; vuelve a intentar o cambia de modelo."
+                    )
                 try:
                     data = await asyncio.wait_for(queue.get(), timeout=1)
                     yield f"event: {data['event']}\ndata: {json.dumps(data['data'])}\n\n"
                 except TimeoutError:
                     yield ": keepalive\n\n"
+
             result = future.result()
             evaluations = result.get("evaluations", []) if isinstance(result, dict) else []
             if doc_key == "specs":
@@ -272,7 +139,7 @@ async def generate_phase_stream(
             yield f"event: error\ndata: {json.dumps({'error': exc.payload})}\n\n"
         except (ValueError, TimeoutError) as exc:
             logger.warning("[generate_phase_stream] Invalid or timed out generation: %s", exc)
-            norm = normalize_llm_error(exc, provider=provider, model_name=model_name)
+            norm = normalize_llm_error(exc, provider=prepared.provider, model_name=prepared.model_name)
             if doc_key == "design":
                 norm.update({
                     "code": "design_timeout" if isinstance(exc, TimeoutError) else "invalid_design",
@@ -284,7 +151,7 @@ async def generate_phase_stream(
             yield f"event: error\ndata: {json.dumps({'error': norm})}\n\n"
         except Exception as exc:
             logger.error("[generate_phase_stream] Generator error: %s", exc, exc_info=True)
-            norm = normalize_llm_error(exc, provider=provider, model_name=model_name)
+            norm = normalize_llm_error(exc, provider=prepared.provider, model_name=prepared.model_name)
             yield f"event: error\ndata: {json.dumps({'error': norm})}\n\n"
         finally:
             cancelled.set()
@@ -299,9 +166,6 @@ async def generate_phase_stream(
     )
 
 
-# ── Agent Config CRUD ───────────────────────────────────────────
-
-
 @router.get("/configs", response_model=AgentConfigsResponse)
 @rate_limit("60/minute")
 def get_configs(
@@ -311,9 +175,9 @@ def get_configs(
 ):
     if project_id:
         assert_project_owner(project_id, current_user.id)
-    configs = AgentConfigService().get_or_default(current_user.id, project_id)
-    rubrics = dict(DEFAULT_RUBRICS)
-    return AgentConfigsResponse(configs={**configs, "_rubrics": rubrics})
+    return AgentConfigsResponse(
+        configs=AgentsService.get_configs_with_rubrics(current_user.id, project_id)
+    )
 
 
 @router.put("/configs/{slot_key}")
@@ -333,11 +197,11 @@ def save_config(
             assert_project_owner("", current_user.id)
         resolved_project_id = slot_key[len("project_"):].split(".", 1)[0]
         assert_project_owner(resolved_project_id, current_user.id)
-    return AgentConfigService().save(
-        current_user.id,
-        slot_key,
-        body.provider,
-        body.model,
+    return AgentsService.save_config(
+        user_id=current_user.id,
+        slot_key=slot_key,
+        provider=body.provider,
+        model=body.model,
         project_id=resolved_project_id,
     )
 
@@ -359,7 +223,7 @@ async def get_project_chat_history(
     _project=Depends(get_authorized_project),
 ):
     """Get persisted chat history for a given project and document key / spec."""
-    return get_chat_history_from_db(
+    return AgentsService.get_chat_history(
         project_id=project_id,
         doc_key=doc_key,
         spec_id=spec_id,
@@ -375,142 +239,24 @@ def project_phase_chat(
     current_user: CurrentUser = Depends(get_current_user),
     _project=Depends(get_authorized_project),
 ):
-    """Endpoint for in-context chat assistant per phase. Analyzes user request and returns proposal if applicable."""
+    """Endpoint for in-context chat assistant per phase."""
     phase_or_document_key = body.doc_key if body and body.doc_key else "discovery"
-    validate_phase_scope(phase_or_document_key, body.spec_id if body else None)
-    if body and body.spec_id:
-        _assert_phase_writable(project_id, body.spec_id)
-    keys = ApiKeysService().get_keys(current_user.id)
-    configs = AgentConfigService().get_or_default(
-        current_user.id,
-        project_id,
-    )
-    slot_prefix = to_agent_slot_stage_key(phase_or_document_key)
-    slot_key = f"{slot_prefix}.creator"
-    chat_slot = configs.get("chat", {})
-    creator_slot = configs.get(slot_key, {})
-    slot_config = (
-        chat_slot
-        if chat_slot.get("provider") and chat_slot.get("model")
-        else creator_slot
-    )
-
-    provider, model_name, api_key = resolve_slot_provider_model_and_key(
-        keys=keys,
-        slot_config=slot_config,
-        requested_provider=body.provider if body and body.provider else None,
-        requested_model=body.model if body and body.model else None,
-    )
+    spec_id = body.spec_id if body else None
+    validate_phase_scope(phase_or_document_key, spec_id)
+    if spec_id:
+        AgentsService.assert_phase_writable(project_id, spec_id)
 
     try:
-        # 1. Save user message to DB
-        save_chat_message_to_db(
-            user_id=current_user.id,
+        return AgentsService.execute_sync_chat(
             project_id=project_id,
-            doc_key=phase_or_document_key,
-            spec_id=body.spec_id,
-            role="user",
-            agent_name=None,
-            message_text=body.message,
-        )
-
-        if phase_or_document_key == "specs":
-            chat_result = run_specs_chat_agent(
-                project_id=project_id,
-                user_id=current_user.id,
-                api_key=api_key,
-                provider=provider,
-                model_name=model_name,
-                message=body.message,
-                current_content=body.current_content,
-            )
-        elif phase_or_document_key == "overview":
-            chat_result = run_overview_chat_agent(
-                project_id=project_id,
-                user_id=current_user.id,
-                api_key=api_key,
-                provider=provider,
-                model_name=model_name,
-                message=body.message,
-                current_content=body.current_content,
-                spec_id=body.spec_id,
-            )
-        elif phase_or_document_key == "requirements":
-            chat_result = run_requirements_chat_agent(
-                project_id=project_id,
-                user_id=current_user.id,
-                api_key=api_key,
-                provider=provider,
-                model_name=model_name,
-                message=body.message,
-                current_content=body.current_content,
-                spec_id=body.spec_id,
-            )
-        elif phase_or_document_key == "roadmap":
-            chat_result = run_roadmap_chat_agent(
-                project_id=project_id,
-                user_id=current_user.id,
-                api_key=api_key,
-                provider=provider,
-                model_name=model_name,
-                message=body.message,
-                current_content=body.current_content,
-            )
-        elif phase_or_document_key == "design":
-            chat_result = run_design_chat_agent(
-                project_id=project_id,
-                user_id=current_user.id,
-                api_key=api_key,
-                provider=provider,
-                model_name=model_name,
-                message=body.message,
-                current_content=body.current_content,
-                spec_id=body.spec_id,
-            )
-        else:
-            chat_result = run_discovery_chat_agent(
-                project_id=project_id,
-                user_id=current_user.id,
-                api_key=api_key,
-                provider=provider,
-                model_name=model_name,
-                message=body.message,
-                current_content=body.current_content,
-            )
-
-        # 2. Save agent response to DB
-        raw_proposal = chat_result.get("proposal")
-        proposal_data = (
-            raw_proposal if chat_result.get("has_proposal") and isinstance(raw_proposal, dict) else None
-        )
-        if proposal_data is not None:
-            proposal_data["status"] = "pending"
-            if chat_result.get("downstream_impacts"):
-                proposal_data["downstream_impacts"] = chat_result.get("downstream_impacts")
-        elif chat_result.get("has_proposal") and not isinstance(raw_proposal, dict):
-            chat_result["has_proposal"] = False
-            chat_result["proposal"] = None
-        if not proposal_data and chat_result.get("architecture_alert"):
-            proposal_data = {"architecture_alert": chat_result.get("architecture_alert")}
-
-        saved_msg = save_chat_message_to_db(
             user_id=current_user.id,
-            project_id=project_id,
-            doc_key=phase_or_document_key,
-            spec_id=body.spec_id,
-            role="agent",
-            agent_name=f"Asistente de {phase_or_document_key.capitalize()}",
-            message_text=chat_result.get("reply_text", ""),
-            proposal_json=proposal_data,
+            phase_or_document_key=phase_or_document_key,
+            message=body.message,
+            spec_id=spec_id,
+            current_content=body.current_content,
+            requested_provider=body.provider if body and body.provider else None,
+            requested_model=body.model if body and body.model else None,
         )
-
-        if saved_msg and chat_result.get("has_proposal") and isinstance(chat_result.get("proposal"), dict):
-            msg_id = str(saved_msg.get("id"))
-            chat_result["proposal"]["id"] = msg_id
-            chat_result["proposal"]["message_id"] = msg_id
-            chat_result["proposal"]["status"] = "pending"
-
-        return chat_result
     except HTTPException:
         raise
     except Exception as e:
@@ -527,53 +273,27 @@ async def project_phase_chat_stream(
     current_user: CurrentUser = Depends(get_current_user),
     _project=Depends(get_authorized_project),
 ):
-    """SSE streaming endpoint for in-context chat assistant per phase. Streams real-time chunks and completes with proposal."""
+    """SSE streaming endpoint for in-context chat assistant per phase."""
     phase_or_document_key = body.doc_key if body and body.doc_key else "discovery"
-    validate_phase_scope(phase_or_document_key, body.spec_id if body else None)
-    if body and body.spec_id:
-        await asyncio.to_thread(
-            _assert_phase_writable,
-            project_id,
-            body.spec_id,
-        )
-    keys = await asyncio.to_thread(ApiKeysService().get_keys, current_user.id)
-    configs = await asyncio.to_thread(
-        AgentConfigService().get_or_default,
-        current_user.id,
-        project_id,
-    )
-    slot_prefix = to_agent_slot_stage_key(phase_or_document_key)
-    slot_key = f"{slot_prefix}.creator"
-    chat_slot = configs.get("chat", {})
-    creator_slot = configs.get(slot_key, {})
-    slot_config = (
-        chat_slot
-        if chat_slot.get("provider") and chat_slot.get("model")
-        else creator_slot
-    )
+    spec_id = body.spec_id if body else None
+    validate_phase_scope(phase_or_document_key, spec_id)
+    if spec_id:
+        await asyncio.to_thread(AgentsService.assert_phase_writable, project_id, spec_id)
 
-    provider, model_name, api_key = resolve_slot_provider_model_and_key(
-        keys=keys,
-        slot_config=slot_config,
+    provider, model_name, api_key = await asyncio.to_thread(
+        AgentsService.prepare_stream_chat,
+        project_id=project_id,
+        user_id=current_user.id,
+        phase_or_document_key=phase_or_document_key,
+        message=body.message,
+        spec_id=spec_id,
         requested_provider=body.provider if body and body.provider else None,
         requested_model=body.model if body and body.model else None,
     )
 
-    # 1. Save user message to DB without blocking the event loop
-    await asyncio.to_thread(
-        save_chat_message_to_db,
-        user_id=current_user.id,
-        project_id=project_id,
-        doc_key=phase_or_document_key,
-        spec_id=body.spec_id,
-        role="user",
-        agent_name=None,
-        message_text=body.message,
-    )
-
     async def sse_generator():
         try:
-            async for ev in stream_chat_agent(
+            async for ev in AgentsService.stream_chat_events(
                 doc_key=phase_or_document_key,
                 project_id=project_id,
                 user_id=current_user.id,
@@ -582,7 +302,7 @@ async def project_phase_chat_stream(
                 model_name=model_name,
                 message=body.message,
                 current_content=body.current_content,
-                spec_id=body.spec_id,
+                spec_id=spec_id,
             ):
                 event_name = ev.get("event", "chunk")
                 data_payload = ev.get("data", ev.get("chunk", ev.get("payload", {})))
@@ -618,16 +338,10 @@ async def update_message_proposal_status_endpoint(
     if project_id:
         assert_project_owner(project_id, current_user.id)
 
-    try:
-        updated = update_chat_message_proposal_status(
-            message_id=message_id,
-            status=body.status,
-            user_id=current_user.id,
-            project_id=project_id,
-        )
-    except ProposalStatusConflictError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from None
-    if not updated:
-        raise HTTPException(status_code=404, detail="Message not found or update failed")
-
+    updated = AgentsService.update_proposal_status(
+        message_id=message_id,
+        status=body.status,
+        user_id=current_user.id,
+        project_id=project_id,
+    )
     return {"status": "success", "message": updated}

@@ -222,7 +222,7 @@ def _upsert_document_in_session(
     """Persiste un documento y sincroniza `specs` dentro de una transacción abierta."""
     content_to_save = raw_content
     if doc_key == "brief":
-        from app.modules.agents.service import sanitize_brief_content
+        from app.modules.agents.common.content_sanitizers import sanitize_brief_content
 
         content_to_save = sanitize_brief_content(content_to_save) or content_to_save
 
